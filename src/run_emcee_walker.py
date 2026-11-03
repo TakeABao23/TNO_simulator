@@ -225,10 +225,16 @@ def run(run_dir):
     """
     run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
     if not os.path.exists(os.path.join(run_dir_abs, "runprops.txt")):
-        raise FileNotFoundError(
-            f"No runprops.txt found in {run_dir_abs} -- expected a "
-            "runs/<objectname>/<run_file> directory."
-        )
+        print(f"No runprops.txt found in {run_dir_abs} -- expected a "
+            "runs/<objectname>/<run_file> directory.")
+        print("Would you like to load an example runprops fil instead?")
+        response = input("Y/N: ")
+        if response == "Y":
+            run_dir_abs = os.path.join(TNO_SIM_DIR, 'Example')
+        else:
+            raise FileNotFoundError(
+                f"No runprops.txt found in {run_dir_abs}, no example loaded. Exiting."
+            )
 
     # Passed via env var (read by emcee_walker.py's own RUN_DIR line) rather
     # than exec()ing a hand-patched copy of the module into a separate

@@ -222,6 +222,14 @@ def ensure_results_folder(results_folder):
 # on, so the moon/wide/orbital parameter definitions have to live somewhere
 # even without a runprops.txt. Mirrors runs/Pluto_test/000/runprops.txt.
 FALLBACK_RUNPROPS = {
+    'nwalkers': 10,
+    'ndim': 8,
+    'step_count': 100,
+    'burn_count': 50,
+    'numpy_seed': None,
+    'ref_pop_name': 'Pluto',
+    'init_positions_file': None,
+    'results_folder': None,
     "albedo": 0.1,
     "density": 1.0,
     "n_realizations": 1,
@@ -256,6 +264,9 @@ FALLBACK_RUNPROPS = {
     },
 }
 
+DEFAULT_VALUES = {
+    
+}
 
 def fallback_det_prob(sep, dm):
     """Elementwise over arrays (or scalars): True where detectable."""

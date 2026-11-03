@@ -1,12 +1,10 @@
 import os
-import population_class
 from population_class import *
 from population_plotter import *
 import TNO_sim_lib
 from TNO_sim_lib import (log_prior, moon_params_to_array, moon_params_from_array, draw_moon_params,
-                          save_walker_positions, load_walker_positions, load_det_prob)
+                          save_walker_positions, load_walker_positions, load_det_prob, DEFAULT_VALUES)
 import voxel_grid
-import logging
 import emcee
 from schwimmbad import MPIPool
 import runprops
@@ -77,25 +75,25 @@ def emcee_walker(run_config=None):
     """
     # load config file, if any
     if run_config is not None:
-        nwalkers            = run_config.get("nwalkers", 100)
-        ndim                = run_config.get("ndim", 8)
-        step_count          = run_config.get("nsteps", 1000)
-        burn_count          = run_config.get("nburnin", 500)
-        numpy_seed          = run_config.get("numpy_seed")
-        ref_pop_name        = run_config.get("reference_pop", "Pluto")
-        init_positions_file = run_config.get("init_positions_file")
-        results_folder      = run_config.get("results_folder")
+        nwalkers            = run_config.get("nwalkers", FALLBACK_RUNPROPS['nwalkers'])
+        ndim                = run_config.get("ndim", FALLBACK_RUNPROPS['ndim'])
+        step_count          = run_config.get("nsteps", FALLBACK_RUNPROPS['step_count'])
+        burn_count          = run_config.get("nburnin", FALLBACK_RUNPROPS['burn_count'])
+        numpy_seed          = run_config.get("numpy_seed", FALLBACK_RUNPROPS['numpy_seed'])
+        ref_pop_name        = run_config.get("reference_pop", FALLBACK_RUNPROPS['ref_pop_name'])
+        init_positions_file = run_config.get("init_positions_file", FALLBACK_RUNPROPS['init_positions_file'])
+        results_folder      = run_config.get("results_folder", FALLBACK_RUNPROPS['results_folder'])
         param_config        = run_config
     else:
         print("No run_config detected. Falling back on defaults.")
-        nwalkers            = 10
-        ndim                = 8 # number of params
-        step_count          = 100 # how many times we run the whole simulation
-        burn_count          = 50 # iterations to do and toss before starting the real run
-        numpy_seed          = None
-        ref_pop_name        = "Pluto"
-        init_positions_file = None
-        results_folder      = None
+        nwalkers            = FALLBACK_RUNPROPS['nwalkers']
+        ndim                = FALLBACK_RUNPROPS['ndim'] # number of params
+        step_count          = FALLBACK_RUNPROPS['step_count'] # how many times we run the whole simulation
+        burn_count          = FALLBACK_RUNPROPS['burn_count'] # iterations to do and toss before starting the real run
+        numpy_seed          = FALLBACK_RUNPROPS['numpy_seed']
+        ref_pop_name        = FALLBACK_RUNPROPS['ref_pop_name']
+        init_positions_file = FALLBACK_RUNPROPS['init_positions_file']
+        results_folder      = FALLBACK_RUNPROPS['results_folder']
         param_config        = FALLBACK_RUNPROPS
 
     if init_positions_file and run_config is not None and not os.path.isabs(init_positions_file):
@@ -151,8 +149,7 @@ def emcee_walker(run_config=None):
             p0 = load_walker_positions(init_positions_file, param_config, nwalkers)
         else:
             p0 = np.array([moon_params_to_array(draw_moon_params(param_config)) for _ in range(nwalkers)])
-        sampler = emcee.EnsembleSampler(nwalkers, ndim, log_posterior, pool=pool,
-                                         args=[reference_pop, det_prob_fn, param_config])
+        sampler = emcee.EnsembleSampler(nwalkers, ndim, log_posterior, pool=pool, args=[reference_pop, det_prob_fn, param_config])
         print(f"Burn-in: {burn_count} steps x {nwalkers} walkers")
         state = sampler.run_mcmc(p0, burn_count, progress=True)
         if results_folder:
