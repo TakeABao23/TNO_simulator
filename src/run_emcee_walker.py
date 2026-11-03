@@ -229,7 +229,7 @@ def run(run_dir):
             "runs/<objectname>/<run_file> directory.")
         print("Would you like to load an example runprops fil instead?")
         response = input("Y/N: ")
-        if response == "Y":
+        if response == "Y" or response == "y":
             run_dir = 'runs/Example'
             run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
         else:
