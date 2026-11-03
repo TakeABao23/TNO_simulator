@@ -3,12 +3,11 @@ from population_class import *
 from population_plotter import *
 import TNO_sim_lib
 from TNO_sim_lib import (log_prior, moon_params_to_array, moon_params_from_array, draw_moon_params,
-                          save_walker_positions, load_walker_positions, load_det_prob, DEFAULT_VALUES)
+                          save_walker_positions, load_walker_positions, load_det_prob)
 import voxel_grid
 import emcee
 from schwimmbad import MPIPool
 import runprops
-from runprops import FALLBACK_RUNPROPS, fallback_det_prob
 
 # Set to a runs/<objectname>/<run_file> directory (relative to this
 # notebook's location, e.g. "runs/Pluto_test/000") to load run config from
@@ -73,30 +72,18 @@ def emcee_walker(run_config=None):
     older `det_prob_function`-named-lookup mechanism, and then to
     runprops.fallback_det_prob.
     """
-    # load config file, if any
-    if run_config is not None:
-        nwalkers            = run_config.get("nwalkers", FALLBACK_RUNPROPS['nwalkers'])
-        ndim                = run_config.get("ndim", FALLBACK_RUNPROPS['ndim'])
-        step_count          = run_config.get("nsteps", FALLBACK_RUNPROPS['step_count'])
-        burn_count          = run_config.get("nburnin", FALLBACK_RUNPROPS['burn_count'])
-        numpy_seed          = run_config.get("numpy_seed", FALLBACK_RUNPROPS['numpy_seed'])
-        ref_pop_name        = run_config.get("reference_pop", FALLBACK_RUNPROPS['ref_pop_name'])
-        init_positions_file = run_config.get("init_positions_file", FALLBACK_RUNPROPS['init_positions_file'])
-        results_folder      = run_config.get("results_folder", FALLBACK_RUNPROPS['results_folder'])
-        param_config        = run_config
-    else:
-        print("No run_config detected. Falling back on defaults.")
-        nwalkers            = FALLBACK_RUNPROPS['nwalkers']
-        ndim                = FALLBACK_RUNPROPS['ndim'] # number of params
-        step_count          = FALLBACK_RUNPROPS['step_count'] # how many times we run the whole simulation
-        burn_count          = FALLBACK_RUNPROPS['burn_count'] # iterations to do and toss before starting the real run
-        numpy_seed          = FALLBACK_RUNPROPS['numpy_seed']
-        ref_pop_name        = FALLBACK_RUNPROPS['ref_pop_name']
-        init_positions_file = FALLBACK_RUNPROPS['init_positions_file']
-        results_folder      = FALLBACK_RUNPROPS['results_folder']
-        param_config        = FALLBACK_RUNPROPS
+    # load config file
+    nwalkers            = run_config.get("nwalkers")
+    ndim                = run_config.get("ndim")
+    step_count          = run_config.get("nsteps")
+    burn_count          = run_config.get("nburnin")
+    numpy_seed          = run_config.get("numpy_seed")
+    ref_pop_name        = run_config.get("reference_pop")
+    init_positions_file = run_config.get("init_positions_file")
+    results_folder      = run_config.get("results_folder")
+    param_config        = run_config
 
-    if init_positions_file and run_config is not None and not os.path.isabs(init_positions_file):
+    if init_positions_file and not os.path.isabs(init_positions_file):
         init_positions_file = os.path.join(run_config["runs_file"], init_positions_file)
 
     # create MPIPool and its contents
@@ -105,24 +92,7 @@ def emcee_walker(run_config=None):
             pool.wait()
             return None
 
-        if run_config is not None and "det_prob" in run_config:
-            # Preferred: runprops-driven, same eval'd-lambda pattern as the
-            # moon/wide/orb_param draw expressions -- a run's own
-            # runprops.txt is then a complete record of its detection
-            # function too, and doesn't depend on a same-named Python
-            # function already existing in this module's globals (see the
-            # det_prob_function fallback below, which does and is easy to
-            # silently miss).
-            det_prob_fn = load_det_prob(run_config)
-        elif run_config is not None:
-            det_prob_name = run_config.get("det_prob_function")
-            det_prob_fn = globals().get(det_prob_name, fallback_det_prob)
-            if det_prob_fn is fallback_det_prob:
-                print(f"No det_prob function found in run_config "
-                      f"(det_prob_function={det_prob_name!r}); using default fallback_det_prob.")
-        else:
-            det_prob_fn = fallback_det_prob
-
+        det_prob_fn = load_det_prob(run_config)
         if numpy_seed is not None:
             np.random.seed(numpy_seed)
 
@@ -134,8 +104,7 @@ def emcee_walker(run_config=None):
             # runprops resolves the csv against the run directory
             # (reference_pop_file); a bare ref_pop_name would be read
             # relative to the cwd instead.
-            ref_pop_path = (run_config or {}).get("reference_pop_file",
-                                                  ref_pop_name)
+            ref_pop_path = (run_config or {}).get("reference_pop_file", ref_pop_name)
             reference_pop = ObservedPopulation(pd.read_csv(ref_pop_path))
         # Precomputed once, here, before reference_pop is ever pickled into
         # a sampler.args task: reference_pop.popu never changes across the
@@ -187,10 +156,7 @@ def emcee_walker(run_config=None):
         # the sampler right after burn-in), or discard=0 for the full chain
         # including burn-in (see chain_plotter.sampler_to_full_chain()).
         sampler.burnin_steps = burn_count
-        sampler.autocorr_time = check_autocorr(sampler, burn_count, step_count,
-                                               param_config["moon_param_names"],
-                                               results_folder=results_folder)
-        # TODO: verbose mode and plotting mode
+        sampler.autocorr_time = check_autocorr(sampler, burn_count, step_count, param_config["moon_param_names"], results_folder=results_folder)
         return sampler
 
 
@@ -283,7 +249,7 @@ def get_log_likelihood(init_params, reference_pop, det_prob, param_config, verbo
     det_prob : callable
         Detection probability function passed through to Population().
     param_config : dict
-        runprops (or FALLBACK_RUNPROPS) -- supplies the moon/wide/orbital
+        runprops -- supplies the moon/wide/orbital
         parameter draw expressions Population() needs, plus optional
         n_realizations (K) and voxel_prior_alpha for the voxel likelihood.
 
@@ -360,20 +326,9 @@ def log_posterior(theta, reference_pop, det_prob, param_config, verbose = False)
     ll_count = get_log_likelihood(init_params, reference_pop, det_prob, param_config, verbose)
     return lp + ll_count, ll_count
 
-def run_once():
-    reference_pop = Pluto(runprops=FALLBACK_RUNPROPS, detection_prob=fallback_det_prob)
-    moon_params = draw_moon_params(FALLBACK_RUNPROPS)
-    ll_count = get_log_likelihood(moon_params, reference_pop, fallback_det_prob, FALLBACK_RUNPROPS, True)
-    simulated_pop = Population(reference_pop.popu, moon_params, fallback_det_prob, runprops=FALLBACK_RUNPROPS)
-
 if __name__ == '__main__':
-    RUN_DIR = os.environ.get("TNO_RUN_DIR", "runs/Pluto_test/000")
-    run_config = (runprops.load_runprops(RUN_DIR, make_results_folder=runprops.is_mpi_driver())
-                  if RUN_DIR else None)
-    
-    if run_config is not None:
-        print("run config going!")
-        emcee_walker(run_config)
-    else:
-        print("no run config, running once")
-        run_once()
+    RUN_DIR = os.environ.get("TNO_RUN_DIR", "runs/Example")
+    run_config = (runprops.load_runprops(RUN_DIR, make_results_folder=runprops.is_mpi_driver()))
+
+    print("run config going!")
+    emcee_walker(run_config)

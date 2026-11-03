@@ -230,7 +230,8 @@ def run(run_dir):
         print("Would you like to load an example runprops fil instead?")
         response = input("Y/N: ")
         if response == "Y":
-            run_dir_abs = os.path.join(TNO_SIM_DIR, 'Example')
+            run_dir = 'runs/Example'
+            run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
         else:
             raise FileNotFoundError(
                 f"No runprops.txt found in {run_dir_abs}, no example loaded. Exiting."
