@@ -13,7 +13,7 @@ import runprops
 # notebook's location, e.g. "runs/Pluto_test/000") to load run config from
 # its runprops.txt. Leave as None to use the hardcoded defaults in
 # emcee_walker() below instead. Overridable via TNO_RUN_DIR (e.g. by
-# run_emcee_walker.py) instead of editing this file directly -- MPIPool has
+# main.py) instead of editing this file directly -- MPIPool has
 # to pickle log_posterior by reference to ship it to worker ranks, which
 # only works if this module is import()ed normally (one real module object
 # in sys.modules), so callers can no longer patch RUN_DIR by exec()ing a
@@ -134,7 +134,7 @@ def emcee_walker(run_config=None):
             final_path = save_walker_positions(final_state.coords, param_config, results_folder,
                                                filename="final_positions.csv")
             print(f"Final walker positions written to {final_path}")
-        # Stashed so callers (e.g. run_emcee_walker.py) can plot posterior
+        # Stashed so callers (e.g. main.py) can plot posterior
         # results against the same reference population/detection function the
         # run actually used, without re-deriving them from runprops themselves.
         sampler.reference_pop = reference_pop
@@ -316,7 +316,7 @@ def log_posterior(theta, reference_pop, det_prob, param_config, verbose = False)
     single evaluation.
 
     Returns (log_posterior, ll_count) -- the ll_count is returned as an
-    emcee blob so run_emcee_walker.py can write it out alongside each
+    emcee blob so main.py can write it out alongside each
     posterior sample without recomputing it.
     """
     init_params = moon_params_from_array(theta, param_config)

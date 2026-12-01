@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Post-hoc plots for a run_emcee_walker.py results folder's posteriors.csv:
+Post-hoc plots for a main.py results folder's posteriors.csv:
 chain diagnostics (trace, corner, and parameter-vs-likelihood plots, via
 chain_plotter.py) plus an end-of-burn-in-vs-last posterior sample
 comparison -- each built into a simulated Population and plotted side by
@@ -61,7 +61,7 @@ def load_burnin_end_sample(results_folder):
 
     Used by main() (the standalone CLI path, run after the fact against a
     saved posteriors.csv, with no live sampler to pull
-    sampler.burnin_end_params from directly, unlike run_emcee_walker.py's
+    sampler.burnin_end_params from directly, unlike main.py's
     plot_and_write()).
 
     Returns None if the file doesn't exist (e.g. a run from before this
@@ -81,7 +81,7 @@ def load_burnin_end_sample(results_folder):
 def load_run_runprops(posteriors_path):
     """
     Load the runprops.txt that sits alongside posteriors.csv (as
-    run_emcee_walker.py leaves in a run's results folder) -- needed so the
+    main.py leaves in a run's results folder) -- needed so the
     Population objects built here draw orbital elements using the same
     moon_param_names/orb_param_names/draw-expression definitions the run
     actually used.
@@ -118,7 +118,7 @@ def plot_first_last_comparison(posteriors_path, reference_pop, run_runprops, det
     expressions Population() needs to draw orbital elements -- the same
     runprops the run itself used (see load_run_runprops).
 
-    `first_params`, if given (e.g. run_emcee_walker.py's
+    `first_params`, if given (e.g. main.py's
     sampler.burnin_end_params, or plot_posterior_result.py's own
     load_burnin_end_sample()) -- walker 0's position right at the end of
     burn-in -- is used as the "start" set instead of posteriors_path's
@@ -179,6 +179,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__,
                                       formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("posteriors_csv",
-                         help="Path to a posteriors.csv written by run_emcee_walker.py")
+                         help="Path to a posteriors.csv written by main.py")
     args = parser.parse_args()
     main(args.posteriors_csv)

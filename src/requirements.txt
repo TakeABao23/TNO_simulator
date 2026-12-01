@@ -13,7 +13,7 @@ tqdm  # progress bar for emcee's run_mcmc(progress=True)
 mpi4py
 schwimmbad
 
-# jupyter/ipykernel/nbclient/nbformat are used by run_emcee_walker.py to
+# jupyter/ipykernel/nbclient/nbformat are used by main.py to
 # run emcee_walker.ipynb non-interactively
 jupyter
 ipykernel

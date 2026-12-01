@@ -4,8 +4,8 @@ Run emcee_walker.py against a runprops.txt without hand-editing the
 script's RUN_DIR line.
 
 Usage:
-    python run_emcee_walker.py runs/Pluto_test/000
-    mpiexec -n <numprocs> python run_emcee_walker.py runs/Pluto_test/000
+    python main.py runs/Pluto_test/000
+    mpiexec -n <numprocs> python main.py runs/Pluto_test/000
 
 `run_dir` is a runs/<objectname>/<run_file> directory, relative to this
 script's own directory (same convention as emcee_walker.py's RUN_DIR).

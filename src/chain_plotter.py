@@ -16,7 +16,7 @@ Two ways to get a chain in:
     discards burn-in (sampler.burnin_steps); sampler_to_full_chain() keeps
     it, for plot_trace_full().
   - load_chain_from_csv(posteriors_path): reshapes a posteriors.csv
-    written by run_emcee_walker.py back into (nsteps, nwalkers, ndim), for
+    written by main.py back into (nsteps, nwalkers, ndim), for
     post-hoc plotting (e.g. from plot_posterior_result.py). Only ever
     post-burn-in -- posteriors.csv doesn't record burn-in steps.
 
@@ -37,13 +37,13 @@ import pandas as pd
 
 def load_chain_from_csv(posteriors_path):
     """
-    Load a posteriors.csv written by run_emcee_walker.py (one row per
+    Load a posteriors.csv written by main.py (one row per
     (step, walker) of the post-burn-in chain, columns: step, ll_count,
     then one column per moon_param_names entry) and reshape it back into
     the (nsteps, nwalkers, ndim) layout emcee's sampler.get_chain() uses.
 
     Recovers nwalkers from how many rows share the first step -- plot_and_write()
-    in run_emcee_walker.py writes rows in step-major order (chain.reshape(-1,
+    in main.py writes rows in step-major order (chain.reshape(-1,
     ndim) on a (nsteps, nwalkers, ndim) array), so this is the exact
     inverse of that reshape.
 
@@ -499,9 +499,9 @@ def plot_diagnostics_from_sampler(sampler, param_names, results_folder=None):
 def plot_diagnostics_from_csv(posteriors_path, results_folder=None):
     """
     plot_diagnostics(), loading the chain from a posteriors.csv written by
-    run_emcee_walker.py (see load_chain_from_csv()). Defaults
+    main.py (see load_chain_from_csv()). Defaults
     `results_folder` to posteriors_path's own directory, matching where
-    run_emcee_walker.py writes its other plots.
+    main.py writes its other plots.
 
     No plot_trace_full() here -- posteriors.csv only ever records
     post-burn-in samples, so there's no burn-in left to plot; use
