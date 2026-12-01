@@ -1,14 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-PARAM_UNITS = {
-    'a': 'km',
-    'e': '',
-    'i': 'deg',
-    'w': 'deg',
-    'Om': 'deg',
-    'mu': 'deg',
-}
 
 def plot_sep_vs_dm(simpop, observed=None):
     """
@@ -203,48 +195,3 @@ def show_detection(binaries, ax):
                s=20, alpha=0.4, color='steelblue', label='undetected')
     ax.scatter(det['sep'], det['dm'],
                s=20, alpha=0.7, color='darkorange', label='detected')
-    
-def plot_element(distribution, data, name, n_samples=500):
-    """
-    Plot the analytic parameter distribution (params.py) against the
-    simulated population's distribution for the same parameter.
-
-    Parameters
-    ----------
-    distribution : callable
-        Zero-argument sampler for the parameter, e.g. OrbitParamDist.a_fn.
-        Called `n_samples` times to build the analytic distribution.
-    data : array-like (1D)
-        Simulated values of the matching parameter, one per object.
-    name : str
-        Parameter name, used as the plot title.
-    n_samples : int, optional
-        Number of draws taken from `distribution` (default 10000).
-    """
-    dist_samples = np.array([distribution() for _ in range(n_samples)])
-
-    sim_samples = np.asarray(data, dtype=float)
-    sim_samples = sim_samples[~np.isnan(sim_samples)]
-
-    units = PARAM_UNITS.get(name, '')
-    xlabel = f'{name} ({units})' if units else name
-
-    fig, ax = plt.subplots(figsize=(7, 5))
-    ax.hist(dist_samples, bins=40, density=True, alpha=0.5, label='distribution')
-    ax.hist(sim_samples, bins=40, density=True, alpha=0.5, label='simulation')
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel('probability density')
-    ax.set_title(name)
-    ax.legend()
-    plt.tight_layout()
-    plt.show()
-
-def plot_orbits(population):
-    param_names = ['a', 'e', 'i', 'w', 'Om', 'mu']
-    orbital_rows = [row for row in population.popu['params']
-                     if isinstance(row, (list, tuple))]
-
-    for idx, name in enumerate(param_names):
-        distribution = getattr(population.morb, f'{name}_fn')
-        data = [row[idx] for row in orbital_rows]
-        plot_element(distribution, data, name)

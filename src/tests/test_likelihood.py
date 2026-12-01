@@ -20,16 +20,32 @@ import pandas as pd
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SRC_DIR)
 
+import commentjson  # noqa: E402
 import spiceypy as spice  # noqa: E402
 
 import voxel_grid  # noqa: E402
-from runprops import FALLBACK_RUNPROPS, fallback_det_prob  # noqa: E402
-from emcee_walker import Pluto, get_log_likelihood  # noqa: E402
-from population_class import Population, PlutoSpread  # noqa: E402
+from emcee_walker import get_log_likelihood  # noqa: E402
+from population_class import Population, Pluto, PlutoSpread  # noqa: E402
 from TNO_sim_lib import (moon_params_from_array, draw_orbit_params,  # noqa: E402
                          load_det_prob)
 
-# theta order: fb, ka, ae, ke, ai, ki, mdm, sdm
+# Fixed test config (a copy of runs/Example/000/runprops.txt with
+# crn_seed off): the "a" scale is 20000 km, and moon_param_names samples
+# log10 of ka/ae/ke/ai/ki.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "fixture_runprops.txt")) as _f:
+    BASE_RUNPROPS = commentjson.load(_f)
+fallback_det_prob = load_det_prob(BASE_RUNPROPS)
+
+
+def _log_theta(theta):
+    """Linear (fb, ka, ae, ke, ai, ki, mdm, sdm) -> runprops' log10 form."""
+    theta = np.array(theta, dtype=float)
+    theta[1:6] = np.log10(theta[1:6])
+    return theta
+
+
+# theta order (linear; see _log_theta): fb, ka, ae, ke, ai, ki, mdm, sdm
 # Run 002's best fit, from the old (fixed-orientation, no-detection,
 # 1e-300-floor) setup.
 THETA_002_BEST = [0.977, 5.51, 4.01, 2.06, 2.09, 4.85, 1.84, 0.267]
@@ -43,11 +59,9 @@ SEED = 1
 
 def _setup(n_realizations):
     """
-    FALLBACK_RUNPROPS (a scale 20000 km) with K overridden, plus the
-    reference -- fixed here rather than read from a runs/ directory, so
-    editing a run's runprops.txt can't silently move THETA_TRUTH.
+    BASE_RUNPROPS with K overridden, plus the reference.
     """
-    cfg = dict(FALLBACK_RUNPROPS)
+    cfg = dict(BASE_RUNPROPS)
     cfg["n_realizations"] = n_realizations
     det = fallback_det_prob
     np.random.seed(SEED)
@@ -58,7 +72,7 @@ def _setup(n_realizations):
 
 def _lls(theta, cfg, det, ref, n_repeats=N_REPEATS):
     """Log-likelihood at fixed theta, re-evaluated n_repeats times."""
-    params = moon_params_from_array(np.array(theta), cfg)
+    params = moon_params_from_array(_log_theta(theta), cfg)
     return np.array([get_log_likelihood(params, ref, det, cfg)
                      for _ in range(n_repeats)])
 
@@ -147,8 +161,8 @@ class TestPlutoReference(unittest.TestCase):
         self.assertFalse(self.ref.popu[cols].isna().any().any())
 
 
-# PlutoSpread.TRUTH as theta (fb, ka, ae, ke, ai, ki, mdm, sdm); FALLBACK's
-# "a" scale is 20000 km, matching TRUTH's a_max.
+# PlutoSpread.TRUTH as theta (fb, ka, ae, ke, ai, ki, mdm, sdm); the
+# fixture's "a" scale is 20000 km, matching TRUTH's a_max.
 THETA_SPREAD_TRUTH = [0.9, 8.0, 2.0, 10.0, 15.0, 13.0, 1.9, 0.2]
 # Same e/i means, near-zero a/e/i spread -- the zero-spread Pluto's
 # runaway fit. (Mean a moves 17800 -> 20000 km with ka at the cap.)
@@ -159,7 +173,7 @@ class TestPlutoSpread(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cfg = dict(FALLBACK_RUNPROPS)
+        cls.cfg = dict(BASE_RUNPROPS)
         cls.cfg["n_realizations"] = 10
         np.random.seed(SEED)
         cls.ref = PlutoSpread(runprops=cls.cfg,
@@ -249,10 +263,10 @@ class TestVectorizedInputs(unittest.TestCase):
         np.testing.assert_array_equal(legacy(sep, dm), expected)
 
     def test_legacy_zero_arg_orbit_lambda(self):
-        cfg = dict(FALLBACK_RUNPROPS)
+        cfg = dict(BASE_RUNPROPS)
         cfg["w"] = "lambda: rng.uniform(0.0, 360.0)"
         cfg["e"] = "lambda n: 0.1"
-        params = moon_params_from_array(np.array(THETA_TRUTH), cfg)
+        params = moon_params_from_array(_log_theta(THETA_TRUTH), cfg)
         orb = draw_orbit_params(params, cfg, 1000)
         self.assertEqual(orb["w"].shape, (1000,))
         self.assertGreater(np.std(orb["w"]), 50.0)

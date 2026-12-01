@@ -88,7 +88,8 @@ class Population():
         self.moonlike = init_params
         self.runprops = runprops
         self.gm_h0 = _gm_h0(runprops)
-        self.wide = TNO_sim_lib.draw_wide_params(runprops)
+        self.wide = TNO_sim_lib.draw_wide_params(
+            runprops, crn=uniforms is not None)
         self.ref_binary_frac = self.moonlike['fb'] + self.wide['fb']
 
         # Create Population
@@ -429,3 +430,41 @@ class PlutoSpread(Pluto):
 # runprops "reference_pop" names for the built-in synthetic references;
 # any other value is a csv filename.
 SYNTHETIC_REFERENCES = {"Pluto": Pluto, "Pluto_spread": PlutoSpread}
+
+
+class ObservedPopulation:
+    """
+    Thin wrapper so a real observed-binary csv (runprops' "reference_pop")
+    exposes the same `.popu`/`__str__` interface as Pluto() and
+    Population().
+    """
+    def __init__(self, popu):
+        self.popu = popu
+
+    def __str__(self):
+        return f'Observed population\n Total: {len(self.popu)}\n'
+
+
+def build_reference_pop(runprops, det_prob):
+    """
+    Build the reference population a run is fit against: a synthetic
+    SYNTHETIC_REFERENCES entry (np.random reseeded with runprops'
+    numpy_seed first, so the same run regenerates the same reference),
+    or else the observed csv at runprops' reference_pop_file.
+
+    Raises FileNotFoundError if the csv can't be found.
+    """
+    name = runprops.get("reference_pop")
+    if name in SYNTHETIC_REFERENCES:
+        seed = runprops.get("numpy_seed")
+        if seed is not None:
+            np.random.seed(seed)
+        return SYNTHETIC_REFERENCES[name](runprops=runprops,
+                                          detection_prob=det_prob)
+    path = runprops.get("reference_pop_file")
+    if path is None:
+        raise FileNotFoundError(
+            f"reference_pop {name!r} is not a synthetic reference "
+            f"({list(SYNTHETIC_REFERENCES)}) and no csv of that name was "
+            "found next to runprops.txt")
+    return ObservedPopulation(pd.read_csv(path))
