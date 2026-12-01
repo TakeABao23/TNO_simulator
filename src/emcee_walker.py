@@ -17,30 +17,30 @@ from TNO_sim_lib import (log_prior, moon_params_to_array,
 
 def emcee_walker(run_config):
     """
-    Run the emcee ensemble sampler for the moonlike-binary population fit,
-    with every run parameter taken from `run_config` (a runprops dict from
-    runprops.load_runprops()).
+    Run the emcee ensemble sampler for the moonlike-binary population
+    fit, with every run parameter taken from `run_config` (a runprops dict
+    from runprops.load_runprops()).
 
-    Parallelized across MPI ranks via schwimmbad.MPIPool, the same pattern
-    multimoon's mm_run_multi.py uses: every rank enters the pool, worker
-    ranks immediately park in pool.wait() (returning None to their caller
-    once the master rank's `with` block below exits and closes the pool),
-    and only the master rank builds the reference population and runs the
-    sampler, with each walker's log_posterior call farmed out to a worker.
-    MPIPool needs at least 2 ranks (`mpiexec -n 2` or more); there is no
-    serial fallback.
+    Parallelized across MPI ranks via schwimmbad.MPIPool, the same
+    pattern multimoon's mm_run_multi.py uses: every rank enters the pool,
+    worker ranks park in pool.wait() (returning None once the master
+    rank's `with` block exits and closes the pool), and only the master
+    rank builds the reference population and runs the sampler, with each
+    walker's log_posterior call farmed out to a worker. MPIPool needs at
+    least 2 ranks (`mpiexec -n 2` or more); there is no serial fallback.
 
-    The sampler is never reset() after burn-in -- burn-in and sampling run
-    into one continuous chain (the same approach multimoon's mm_run_multi.py
-    takes), with `sampler.burnin_steps` stashed so callers can tell the two
-    phases apart via get_chain(discard=...). This is what lets
-    chain_plotter.plot_trace_full() show the walkers converging.
+    Burn-in and sampling run as one continuous chain (the sampler is not
+    reset() after burn-in, as in multimoon), with `sampler.burnin_steps`
+    stashed so callers can tell the two phases apart via
+    get_chain(discard=...); chain_plotter.plot_trace_full() uses this to
+    show the walkers converging.
 
     If `run_config` has an `init_positions_file` (a path, absolute or
     relative to the run directory, to a CSV written by
-    TNO_sim_lib.save_walker_positions()), walkers start from the positions
-    in that file instead of drawing fresh from the moon_<name> expressions
-    -- e.g. a previous run's burnin_end.csv or final_positions.csv.
+    TNO_sim_lib.save_walker_positions()), walkers start from the
+    positions in that file instead of drawing fresh from the moon_<name>
+    expressions -- e.g. a previous run's burnin_end.csv or
+    final_positions.csv.
 
     The detection-probability function is runprops' required `det_prob`
     eval'able lambda expression (see TNO_sim_lib.load_det_prob()).
@@ -76,7 +76,10 @@ def emcee_walker(run_config):
         det_prob_fn = load_det_prob(run_config)
         reference_pop = build_reference_pop(param_config, det_prob_fn)
         print(f"Reference population: {run_config.get('reference_pop')}")
-        reference_pop.voxel_n_obs = voxel_grid.voxel_counts(reference_pop.popu)
+        # Computed once here, before reference_pop is pickled into the
+        # sampler args, so every worker's copy already has it.
+        reference_pop.voxel_n_obs = voxel_grid.voxel_counts(
+            reference_pop.popu)
         n_in_grid = int(reference_pop.voxel_n_obs.sum())
         n_binaries = int(reference_pop.popu.dropna(
             subset=list(voxel_grid.GRID_AXES)).shape[0])
@@ -88,48 +91,52 @@ def emcee_walker(run_config):
 
         if init_positions_file:
             print(f"Seeding {nwalkers} walkers from {init_positions_file}")
-            p0 = load_walker_positions(init_positions_file, param_config, nwalkers)
+            p0 = load_walker_positions(init_positions_file, param_config,
+                                       nwalkers)
         else:
-            p0 = np.array([moon_params_to_array(draw_moon_params(param_config)) for _ in range(nwalkers)])
-        sampler = emcee.EnsembleSampler(nwalkers, ndim, log_posterior, pool=pool, args=[reference_pop, det_prob_fn, param_config])
+            p0 = np.array([moon_params_to_array(draw_moon_params(param_config))
+                           for _ in range(nwalkers)])
+        sampler = emcee.EnsembleSampler(
+            nwalkers, ndim, log_posterior, pool=pool,
+            args=[reference_pop, det_prob_fn, param_config])
         print(f"Burn-in: {burn_count} steps x {nwalkers} walkers")
         state = sampler.run_mcmc(p0, burn_count, progress=True)
         if results_folder:
             runprops.ensure_results_folder(results_folder)
-            burnin_end_path = save_walker_positions(state.coords, param_config, results_folder)
-            print(f"End-of-burn-in walker positions written to {burnin_end_path}")
+            burnin_end_path = save_walker_positions(
+                state.coords, param_config, results_folder)
+            print("End-of-burn-in walker positions written to "
+                  f"{burnin_end_path}")
         print(f"Sampling: {step_count} steps x {nwalkers} walkers")
         final_state = sampler.run_mcmc(state, step_count, progress=True)
         if results_folder:
             runprops.ensure_results_folder(results_folder)
             # Same format as burnin_end.csv, so a later run can point its
             # init_positions_file here to continue from this run's end.
-            final_path = save_walker_positions(final_state.coords, param_config, results_folder,
-                                               filename="final_positions.csv")
+            final_path = save_walker_positions(
+                final_state.coords, param_config, results_folder,
+                filename="final_positions.csv")
             print(f"Final walker positions written to {final_path}")
-        # Stashed so callers (e.g. main.py) can plot posterior
-        # results against the same reference population/detection function the
-        # run actually used, without re-deriving them from runprops themselves.
+        # Stashed so callers (e.g. main.py) can plot against the same
+        # reference population and detection function the run used.
         sampler.reference_pop = reference_pop
         sampler.det_prob_fn = det_prob_fn
-        # walker 0's actual pre-burn-in starting position -- either drawn
-        # fresh from param_config, or loaded from init_positions_file --
-        # distinct from the first post-burn-in posterior sample.
+        # Walker 0's pre-burn-in starting position (drawn, or loaded from
+        # init_positions_file).
         sampler.initial_params = moon_params_from_array(p0[0], param_config)
-        # walker 0's position right at the end of burn-in (same moment
-        # burnin_end.csv above snapshots for every walker) -- what
-        # plot_posterior_result.plot_first_last_comparison() now compares
-        # against the final posterior sample, instead of initial_params
-        # above (the pre-burn-in draw), so the comparison plots show what
-        # burn-in itself achieved rather than being dominated by it.
-        sampler.burnin_end_params = moon_params_from_array(state.coords[0], param_config)
-        # How many leading steps of sampler.get_chain()/get_log_prob() are
-        # burn-in -- callers pass this as discard= to get the post-burn-in
-        # chain (what used to be the only chain left, back when this reset()
-        # the sampler right after burn-in), or discard=0 for the full chain
-        # including burn-in (see chain_plotter.sampler_to_full_chain()).
+        # Walker 0's position at the end of burn-in (the moment
+        # burnin_end.csv snapshots): the "start" set
+        # plot_posterior_result.plot_first_last_comparison() compares
+        # against the last posterior sample.
+        sampler.burnin_end_params = moon_params_from_array(state.coords[0],
+                                                           param_config)
+        # Leading burn-in steps of get_chain()/get_log_prob(): pass as
+        # discard= for the post-burn-in chain, or discard=0 for the full
+        # chain (see chain_plotter.sampler_to_full_chain()).
         sampler.burnin_steps = burn_count
-        sampler.autocorr_time = check_autocorr(sampler, burn_count, step_count, param_config["moon_param_names"], results_folder=results_folder)
+        sampler.autocorr_time = check_autocorr(
+            sampler, burn_count, step_count,
+            param_config["moon_param_names"], results_folder=results_folder)
         return sampler
 
 
@@ -140,19 +147,18 @@ def check_autocorr(sampler, burn_count, step_count, param_names, n_tau=50,
     post-burn-in chain and warn if the run was shorter than n_tau * tau
     (emcee docs' rule of thumb: ~50 tau for a reliable tau estimate and
     posterior). tol=0 so emcee returns its estimate instead of raising
-    AutocorrError on a short chain -- which is exactly the case this
-    check exists to flag. The likelihood is stochastic (a fresh simulated
-    population every call), so treat tau as a lower bound on how long
-    walkers actually take to decorrelate.
+    AutocorrError on a short chain -- the case this check exists to
+    flag. With a stochastic likelihood (crn_seed off), treat tau as a
+    lower bound on how long walkers take to decorrelate.
 
-    If `results_folder` is given, also writes results_folder/autocorr.csv:
-    one row per parameter with its tau, the run's nsteps, the
-    n_tau * max(tau) steps needed, and whether nsteps met it, plus the
-    post-burn-in acceptance fraction summarized over walkers (mean, min,
-    and how many walkers fell below stuck_af) -- per-walker, not
-    per-parameter, so the same values repeat on every row. Walkers stuck
-    near zero acceptance usually mean they're sitting on a lucky
-    (stochastically high) likelihood draw, which also inflates tau.
+    If `results_folder` is given, also writes
+    results_folder/autocorr.csv: one row per parameter with its tau, the
+    run's nsteps, the n_tau * max(tau) steps needed, and whether nsteps
+    met it, plus the post-burn-in acceptance fraction summarized over
+    walkers (mean, min, and how many walkers fell below stuck_af) --
+    per-walker, so the same values repeat on every row. Walkers stuck
+    near zero acceptance usually sit on a lucky (stochastically high)
+    likelihood draw, which also inflates tau.
 
     Returns
     -------
@@ -161,7 +167,8 @@ def check_autocorr(sampler, burn_count, step_count, param_names, n_tau=50,
     """
     tau = sampler.get_autocorr_time(discard=burn_count, tol=0)
     print("Autocorrelation time (steps): "
-          + ", ".join(f"{name}={t:.1f}" for name, t in zip(param_names, tau)))
+          + ", ".join(f"{name}={t:.1f}"
+                      for name, t in zip(param_names, tau)))
     needed = n_tau * np.nanmax(tau)
     # Post-burn-in only (sampler.acceptance_fraction would include
     # burn-in): a step counts as accepted if the walker moved at all.
@@ -169,7 +176,8 @@ def check_autocorr(sampler, burn_count, step_count, param_names, n_tau=50,
     moved = np.any(chain[1:] != chain[:-1], axis=2)
     af = moved.mean(axis=0)
     n_stuck = int(np.sum(af < stuck_af))
-    print(f"Acceptance fraction: mean={af.mean():.3f}, min={af.min():.3f}, "
+    print(f"Acceptance fraction: mean={af.mean():.3f}, "
+          f"min={af.min():.3f}, "
           f"{n_stuck}/{len(af)} walkers below {stuck_af}")
     if not np.isfinite(needed) or step_count < needed:
         print(f"WARNING: not converged -- nsteps={step_count} < "
@@ -187,7 +195,8 @@ def check_autocorr(sampler, burn_count, step_count, param_names, n_tau=50,
             "tau": tau,
             "nsteps": step_count,
             "needed_steps": needed,
-            "converged": bool(np.isfinite(needed) and step_count >= needed),
+            "converged": bool(np.isfinite(needed)
+                              and step_count >= needed),
             "acceptance_mean": af.mean(),
             "acceptance_min": af.min(),
             "n_stuck_walkers": n_stuck,
@@ -196,35 +205,33 @@ def check_autocorr(sampler, burn_count, step_count, param_names, n_tau=50,
         print(f"Autocorrelation times written to {autocorr_path}")
     return tau
 
-    
+
 def get_log_likelihood(init_params, reference_pop, det_prob, param_config):
     """
-    Log-likelihood of the observed binary population given
-    runprops' n_realizations (K, default 1) simulated realizations, via voxel_grid.voxel_grid_log_likelihood(): bins detected
-    binaries into a fixed 4D grid of (H, delta-magnitude, separation,
-    position-angle) and sums each voxel's negative-binomial
-    log-probability of the observed count given the simulated count. Summing every
-    voxel's simulated count already recovers the same total-detected-count
-    constraint the old single aggregate P(N_obs | N_det_sim) term gave, on
-    top of now also scoring the simulated population's *shape* across all
-    four dimensions against the real one -- see voxel_grid.py.
+    Log-likelihood of the observed binary population given runprops'
+    n_realizations (K, default 1) simulated realizations, via
+    voxel_grid.voxel_grid_log_likelihood(): bins detected binaries into a
+    fixed 4D grid of (H, delta-magnitude, separation, position-angle) and
+    sums each voxel's negative-binomial log-probability of the observed
+    count given the simulated count. This scores both the total number
+    of detections and the population's shape across all four
+    dimensions (see voxel_grid.py).
 
     Parameters
     ----------
     init_params : structured scalar
-        Moon-like hyperparameter record (see moon_params_from_array()) for
-        one emcee walker -- log_posterior() builds this once from theta
-        and passes the same record here and to log_prior(), rather than
-        each independently reconstructing it from theta.
-    reference_pop : Population
-        Real observed binaries. reference_pop.popu must have columns:
-        H, dm, sep, pa.
+        Moon-like hyperparameter record (see moon_params_from_array())
+        for one emcee walker.
+    reference_pop : Population-like
+        Observed (or synthetic reference) binaries; reference_pop.popu
+        must have columns Name, x, y, z, H, dm, sep, pa. Optional
+        attribute voxel_n_obs caches its voxel counts.
     det_prob : callable
         Detection probability function passed through to Population().
     param_config : dict
-        runprops -- supplies the moon/wide/orbital
-        parameter draw expressions Population() needs, plus optional
-        n_realizations (K) and voxel_prior_alpha for the voxel likelihood.
+        runprops -- supplies the moon/wide/orbital parameter draw
+        expressions Population() needs, plus optional n_realizations (K),
+        voxel_prior_alpha and crn_seed.
 
     Returns
     -------
@@ -249,43 +256,37 @@ def get_log_likelihood(init_params, reference_pop, det_prob, param_config):
     # shrinks that effect.
     crn_seed = param_config.get("crn_seed")
     uniforms = (None if crn_seed is None
-                else TNO_sim_lib.crn_uniforms(crn_seed, len(ref_popu), param_config))
-    simulated_pop = Population(ref_popu, init_params, det_prob, runprops=param_config,
-                               uniforms=uniforms)
-    det = simulated_pop.popu[simulated_pop.popu['detected']]
+                else TNO_sim_lib.crn_uniforms(crn_seed, len(ref_popu),
+                                              param_config))
+    simulated_pop = Population(ref_popu, init_params, det_prob,
+                               runprops=param_config, uniforms=uniforms)
+    det = simulated_pop.popu[simulated_pop.popu["detected"]]
 
-    # reference_pop.voxel_n_obs, if emcee_walker() precomputed it (it does,
-    # right after building reference_pop), skips re-histogramming the
-    # observed population from scratch on every single call -- it never
-    # changes across a run. Falls back to computing it here (still
-    # correct, just not optimized) for any caller that built its own
-    # reference_pop without going through emcee_walker(), e.g. tests.
+    # emcee_walker() precomputes reference_pop.voxel_n_obs once per run;
+    # callers that build their own reference_pop (e.g. tests) get it
+    # computed here.
     n_obs = getattr(reference_pop, "voxel_n_obs", None)
-    ll_count = voxel_grid.voxel_grid_log_likelihood(det, reference_pop.popu, n_obs=n_obs,
-                                                    n_realizations=n_real, alpha=alpha)
+    ll_count = voxel_grid.voxel_grid_log_likelihood(
+        det, reference_pop.popu, n_obs=n_obs, n_realizations=n_real,
+        alpha=alpha)
     simulated_pop.ll_count = ll_count
     return ll_count
 
+
 def log_posterior(theta, reference_pop, det_prob, param_config):
     """
-    log_prior(params) + get_log_likelihood(params, ...); this is what emcee
-    should sample, so that walker proposals outside param_bounds (e.g. a
-    negative ka/ae/ke/ai/ki, which crashes rng.power/rng.beta) are rejected
-    via -inf instead of reaching the likelihood function at all.
+    log_prior(params) + get_log_likelihood(params, ...), the function
+    emcee samples. Walker proposals outside param_bounds return -inf
+    without reaching the likelihood (e.g. a negative Beta parameter would
+    crash it).
 
-    Converts theta to a moon-like structured record exactly once here, and
-    passes that same record to both log_prior() and get_log_likelihood()
-    -- they used to each independently reconstruct it from theta via
-    moon_params_from_array(), the same conversion done twice on every
-    single evaluation.
-
-    Returns (log_posterior, ll_count) -- the ll_count is returned as an
-    emcee blob so main.py can write it out alongside each
-    posterior sample without recomputing it.
+    Returns (log_posterior, ll_count); ll_count is an emcee blob, so
+    main.py can write it alongside each posterior sample.
     """
     init_params = moon_params_from_array(theta, param_config)
     lp = log_prior(init_params, param_config)
     if not np.isfinite(lp):
         return -np.inf, np.nan
-    ll_count = get_log_likelihood(init_params, reference_pop, det_prob, param_config)
+    ll_count = get_log_likelihood(init_params, reference_pop, det_prob,
+                                  param_config)
     return lp + ll_count, ll_count

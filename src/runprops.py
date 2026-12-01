@@ -1,11 +1,16 @@
-import commentjson
+"""
+Load runprops.txt run configuration, set up results folders, and write
+the next run's runprops.txt from a finished one.
+"""
+import datetime
 import json as stdjson
 import os
 import re
-import datetime
 import shutil
 import socket
 import traceback
+
+import commentjson
 import numpy as np
 
 
@@ -61,30 +66,30 @@ def load_runprops(run_dir=".", filename="runprops.txt",
 
     Only a real run should pass make_results_folder=True (and, under MPI,
     only its driver rank): every call that creates one leaves a new
-    timestamped folder behind, which used to make results/ fill up with
-    near-empty folders from tests, checks, and worker ranks -- easy to
-    mistake for junk and delete out from under a live run. With the
-    default False, results_folder is None and nothing is written to disk.
+    timestamped folder under <project>/results/. With the default False,
+    results_folder is None and nothing is written to disk.
 
-    `run_dir` must be a runs/<objectname>/<run_file> directory (a fresh run)
-    or a results/[debug/]<objectname>/<run> directory (resuming). Every
-    path this stores in the returned dict (results_folder, runs_file,
-    reference_pop_file, chain_file) is absolute, and the caller's working
-    directory is never touched -- this is safe to call from a notebook whose
-    cwd is the TNO_simulator directory itself, by passing a relative
-    `run_dir` such as "runs/Pluto_test/000".
+    `run_dir` must be a runs/<objectname>/<run_file> directory (a fresh
+    run) or a results/[debug/]<objectname>/<run> directory (resuming).
+    Every path stored in the returned dict (results_folder, runs_file,
+    reference_pop_file, chain_file) is absolute, and the working
+    directory is never changed.
+
+    Also seeds np.random with numpy_seed (choosing one from OS entropy
+    if it is null), and resolves a csv reference_pop via
+    find_reference_csv(): the run directory, then runs/<objectname>/,
+    then <project>/data/. A results folder gets copies of runprops.txt
+    (with any chosen seed recorded) and of the reference csv.
 
     Returns the runprops dict, or None if `run_dir` doesn't match that
-    runs/... or results/... layout, or doesn't contain `filename`. Callers
-    that want to support running without a runprops.txt (e.g. a notebook
-    with its own hardcoded defaults) should treat a None return as "fall
-    back to hardcoded config" rather than an error.
+    runs/... or results/... layout, or doesn't contain `filename`.
     """
     run_dir = os.path.abspath(run_dir)
     filepath = os.path.join(run_dir, filename)
     parts = run_dir.rstrip(os.sep).split(os.sep)
     # runs/<obj>/<run>, results/<obj>/<run>, or results/debug/<obj>/<run>
-    if len(parts) >= 4 and parts[-4] == "results" and parts[-3] == "debug":
+    if (len(parts) >= 4 and parts[-4] == "results"
+            and parts[-3] == "debug"):
         depth = 4
     else:
         depth = 3
@@ -96,8 +101,8 @@ def load_runprops(run_dir=".", filename="runprops.txt",
     print("Read the runprops.txt file")
     with open(filepath) as f:
         runprops = commentjson.load(f)
-    runprops['chain_file'] = None
-    runprops['runs_file'] = run_dir
+    runprops["chain_file"] = None
+    runprops["runs_file"] = run_dir
 
     objname = runprops.get("objectname")
     sim_root = os.sep.join(parts[:-depth]) or os.sep
@@ -108,40 +113,38 @@ def load_runprops(run_dir=".", filename="runprops.txt",
         sha = repo.head.object.hexsha
     except Exception:
         sha = "N/A (not a git repository)"
-    runprops['TNO_simulator commit hash'] = sha
+    runprops["TNO_simulator commit hash"] = sha
 
     x = datetime.datetime.now()
     date = x.strftime("%Y-%m-%d_%H.%M.%S")
     runprops["date"] = date
     runprops["time"] = x.strftime("%H:%M:%S")
     run_name = objname + "_" + date + "_" + str(runprops.get("run_file"))
-    if runprops['run_file'] == 'debug':
+    if runprops["run_file"] == "debug":
         newpath = os.path.join(sim_root, "results", "debug", objname,
                                run_name)
     else:
         newpath = os.path.join(sim_root, "results", objname, run_name)
-    runprops['results_folder'] = newpath if make_results_folder else None
+    runprops["results_folder"] = newpath if make_results_folder else None
 
-    seed_chosen_here = not isinstance(runprops.get('numpy_seed'), int)
+    seed_chosen_here = not isinstance(runprops.get("numpy_seed"), int)
     if seed_chosen_here:
-        # OS entropy, not the clock (microsecond * second was 0 whenever
-        # second == 0).
-        runprops['numpy_seed'] = int(
+        runprops["numpy_seed"] = int(
             np.random.SeedSequence().entropy % 2**32)
-    np.random.seed(seed=runprops['numpy_seed'])
+    np.random.seed(seed=runprops["numpy_seed"])
 
     # Resolve input files against the run directory whether or not a
     # results folder is made, so callers that don't make one (notebooks,
     # tests) still find them.
-    ref_pop = runprops.get('reference_pop')
+    ref_pop = runprops.get("reference_pop")
     ref_pop_path = None
     if ref_pop and ref_pop not in _synthetic_reference_names():
         ref_pop_path = find_reference_csv(ref_pop, run_dir, sim_root)
         if ref_pop_path is not None:
-            runprops['reference_pop_file'] = ref_pop_path
-    run_chain = os.path.join(run_dir, 'chain.h5')
+            runprops["reference_pop_file"] = ref_pop_path
+    run_chain = os.path.join(run_dir, "chain.h5")
     if kind == "results" and os.path.exists(run_chain):
-        runprops['chain_file'] = run_chain
+        runprops["chain_file"] = run_chain
 
     if not make_results_folder:
         return runprops
@@ -154,14 +157,15 @@ def load_runprops(run_dir=".", filename="runprops.txt",
         # the run (e.g. its synthetic reference population) can be
         # reproduced -- a null numpy_seed there would lose it. Later runs
         # continuing from this one (next_runprops.txt) inherit it.
-        text = set_runprops_value(text, 'numpy_seed', runprops['numpy_seed']) or text
+        text = set_runprops_value(text, "numpy_seed",
+                                  runprops["numpy_seed"]) or text
     _RUNPROPS_TEXT[newpath] = text
-    with open(os.path.join(newpath, 'runprops.txt'), 'w') as f:
+    with open(os.path.join(newpath, "runprops.txt"), "w") as f:
         f.write(text)
 
-    if runprops['chain_file'] is not None:
-        shutil.copy(run_chain, os.path.join(newpath, 'chain.h5'))
-        runprops['chain_file'] = os.path.join(newpath, 'chain.h5')
+    if runprops["chain_file"] is not None:
+        shutil.copy(run_chain, os.path.join(newpath, "chain.h5"))
+        runprops["chain_file"] = os.path.join(newpath, "chain.h5")
 
     if ref_pop_path is not None:
         shutil.copy(ref_pop_path, os.path.join(newpath, ref_pop))
@@ -173,10 +177,8 @@ def is_mpi_driver():
     """
     True on the MPI rank that drives emcee (rank 0, which schwimmbad's
     MPIPool makes the master), or when not running under MPI at all. Only
-    this rank should create a results folder: the worker ranks just
-    evaluate log_posterior, and each one creating its own timestamped
-    folder left stray near-empty copies whenever ranks straddled a
-    second boundary at startup.
+    this rank should create a results folder; worker ranks just evaluate
+    log_posterior.
     """
     try:
         from mpi4py import MPI
@@ -284,10 +286,12 @@ def _next_run_file(run_file):
     series, _, number = run_file.rpartition(".")
     if not number.isdigit() or (series and not series.isdigit()):
         return None
-    return series + "." * bool(series) + str(int(number) + 1).zfill(len(number))
+    return (series + "." * bool(series)
+            + str(int(number) + 1).zfill(len(number)))
 
 
-def write_next_runprops(best_sample, param_names, run_config, results_folder):
+def write_next_runprops(best_sample, param_names, run_config,
+                        results_folder):
     """
     Write a next_runprops.txt into `results_folder` that a later run can
     use directly as its runs/<objectname>/<run_file>/runprops.txt to
@@ -295,12 +299,12 @@ def write_next_runprops(best_sample, param_names, run_config, results_folder):
 
     It is this run's own runprops.txt (already copied into results_folder
     by load_runprops()), comments and all, with only these changed:
-      init_positions_file  this run's final_positions.csv, relative to the
-                           runs/<objectname>/<run_file> directory (so it
-                           works from any sibling run directory)
-      moon_<name>          `best_sample` (the maximum-posterior sample) --
-                           unused while init_positions_file is set, but a
-                           record of this run's best fit
+      init_positions_file  this run's final_positions.csv, relative to
+                           the runs/<objectname>/<run_file> directory
+                           (so it works from any sibling run directory)
+      moon_<name>          `best_sample` (the maximum-posterior sample)
+                           -- unused while init_positions_file is set,
+                           but a record of this run's best fit
       run_file             incremented, e.g. "002" -> "003" or
                            "2.003" -> "2.004" (see _next_run_file())
       RunGoal              notes which run this continues from
@@ -338,11 +342,12 @@ def write_next_runprops(best_sample, param_names, run_config, results_folder):
         text = updated
 
     text = _set_comment_above(text, "moon_param_names", [
-        "Moon-like binary parameters: names (fixes the structured-array field",
-        "order and emcee's flat theta order) and one draw expression per name,",
-        "each eval'd with `rng` (a numpy Generator) in scope. Unused while",
-        "init_positions_file is set; these are run "
-        f"{run_file}'s maximum-posterior values",
+        "Moon-like binary parameters: names (fixes the structured-array",
+        "field order and emcee's flat theta order) and one draw expression",
+        "per name, each eval'd with `rng` (a numpy Generator) in scope.",
+        "Unused while init_positions_file is set; these are run "
+        f"{run_file}'s",
+        "maximum-posterior values",
         f"({os.path.basename(results_folder)}).",
     ])
 

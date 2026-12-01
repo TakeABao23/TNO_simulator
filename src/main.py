@@ -23,48 +23,53 @@ PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def plot_and_write(sampler, run_config, results_folder):
-    # moon_param_names now lives in runprops itself (run_config), not a
-    # module-level constant -- there's no more params.py/param_versions.py
-    # to have swapped it out from under us.
+    """
+    Write a finished run's outputs into `results_folder`: posteriors.csv
+    (post-burn-in samples plus step and ll_count columns), the chain
+    diagnostic plots, the end-of-burn-in vs last-sample comparison plots,
+    and next_runprops.txt (see runprops.write_next_runprops()).
+
+    Returns `results_folder`.
+    """
     param_names = run_config.get("moon_param_names")
-    # sampler.burnin_steps (see emcee_walker.emcee_walker()) is how many
-    # leading steps are burn-in -- the sampler is no longer reset() after
-    # burn-in (so chain_plotter.plot_trace_full() can still see it), so
-    # posteriors.csv has to discard those steps explicitly here instead.
+    # The sampler keeps its burn-in steps (see emcee_walker()), so
+    # posteriors.csv discards them explicitly.
     burnin_steps = getattr(sampler, "burnin_steps", 0)
-    chain = sampler.get_chain(discard=burnin_steps)  # (nsteps, nwalkers, ndim), post-burn-in only
+    # (nsteps, nwalkers, ndim), post-burn-in only
+    chain = sampler.get_chain(discard=burnin_steps)
     nsteps, nwalkers, _ = chain.shape
-    samples = chain.reshape(-1, chain.shape[-1])  # matches get_chain(flat=True)
+    # Same order as get_chain(flat=True)
+    samples = chain.reshape(-1, chain.shape[-1])
     # One row per (step, walker); step varies slowest, matching the
     # chain's own flatten order, so this lines up with `samples`.
     step_numbers = np.repeat(np.arange(nsteps), nwalkers)
-    ll_counts = np.asarray(sampler.get_blobs(discard=burnin_steps, flat=True), dtype=float)
+    ll_counts = np.asarray(
+        sampler.get_blobs(discard=burnin_steps, flat=True), dtype=float)
 
     extra_columns = ["step", "ll_count"]
-    header = ",".join(extra_columns + list(param_names)) if param_names else ",".join(extra_columns)
+    header = ",".join(extra_columns + list(param_names or []))
     posteriors_path = os.path.join(results_folder, "posteriors.csv")
     runprops.ensure_results_folder(results_folder)
     full_data = np.column_stack([step_numbers, ll_counts, samples])
-    # column_stack upcasts step_numbers to float alongside the other
-    # columns, so it needs its own integer format to write back out as
-    # an int rather than e.g. "0.000000000000000000e+00".
+    # column_stack upcasts step_numbers to float, so give it an integer
+    # format to write it back out as an int.
     fmt = ["%d"] + ["%.18e"] * (full_data.shape[1] - 1)
-    np.savetxt(posteriors_path, full_data, delimiter=",", header=header, comments="", fmt=fmt)
+    np.savetxt(posteriors_path, full_data, delimiter=",", header=header,
+               comments="", fmt=fmt)
     print(f"Posterior samples written to {posteriors_path}")
 
-    # Trace/corner/parameter-vs-likelihood diagnostic plots of the chain,
-    # straight off the live sampler (so they use the full log-posterior,
-    # not just the ll_count blob posteriors.csv records).
+    # Diagnostic plots straight off the live sampler, so they use the
+    # full log-posterior, not just the ll_count blob.
     if param_names:
-        chain_plotter.plot_diagnostics_from_sampler(sampler, param_names, results_folder=results_folder)
+        chain_plotter.plot_diagnostics_from_sampler(
+            sampler, param_names, results_folder=results_folder)
 
-    # Compare where burn-in left off against the chain's last posterior
-    # sample, rather than only ever looking at the last one -- shows what
-    # sampling itself achieved, without burn-in's own (usually much larger)
-    # movement dominating the comparison.
+    # Compare where burn-in left off with the last posterior sample, to
+    # show what sampling itself achieved.
     plot_posterior_result.plot_first_last_comparison(
-        posteriors_path, sampler.reference_pop, run_config, sampler.det_prob_fn,
-        first_params=sampler.burnin_end_params, results_folder=results_folder
+        posteriors_path, sampler.reference_pop, run_config,
+        sampler.det_prob_fn, first_params=sampler.burnin_end_params,
+        results_folder=results_folder
     )
 
     if param_names:
@@ -111,7 +116,7 @@ def _resolve_run_dir(run_dir):
 
 def run(run_dir):
     """
-    Run emcee_walker.emcee_walker() against the runprops.txt in `run_dir`.
+    Run emcee_walker.emcee_walker() on the runprops.txt in `run_dir`.
 
     `run_dir` is a runs/<objectname>/<run_file> directory (see
     _resolve_run_dir()). If it has no runprops.txt, offers to run the
@@ -172,9 +177,10 @@ def main(run_dir):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__,
-                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir",
-                         help="runs/<objectname>/<run_file> directory")
+                        help="runs/<objectname>/<run_file> directory")
     args = parser.parse_args()
     main(args.run_dir)

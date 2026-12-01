@@ -24,15 +24,15 @@ def _solve_kepler(M, e, tol=1e-12, max_iter=50):
 
 def _orbit_offset(a, e, i, w, Om, mu):
     """
-    Secondary-minus-primary position (km), shape (n, 3), at the epoch where
-    the mean anomaly is `mu`, in the same frame as the elements (J2000
-    ecliptic). Angles in degrees.
+    Secondary-minus-primary position (km), shape (n, 3), at the epoch
+    where the mean anomaly is `mu`, in the same frame as the elements
+    (J2000 ecliptic). Angles in degrees.
 
-    Vectorized replacement for one spice.conics(elts, 0.0) call per binary
-    -- at t = T0 the position depends only on the elements, not on the
-    system's GM (which only sets the period, i.e. propagation away from
-    T0). Agrees with spice.conics to ~1e-9 relative (see
-    tests/test_likelihood.py's TestComputeSeparation).
+    Vectorized equivalent of one spice.conics(elts, 0.0) call per
+    binary: at t = T0 the position depends only on the elements, not on
+    the system's GM (which only sets the period). Agrees with
+    spice.conics to ~1e-9 relative (see tests/test_likelihood.py's
+    TestComputeSeparation).
     """
     i, w, Om, mu = (np.radians(x) for x in (i, w, Om, mu))
     E = _solve_kepler(mu, e)
@@ -44,8 +44,10 @@ def _orbit_offset(a, e, i, w, Om, mu):
     ci, si = np.cos(i), np.sin(i)
     # Rotate perifocal -> ecliptic: R_z(Om) R_x(i) R_z(w)
     out = np.empty((len(xp), 3))
-    out[:, 0] = (cO * cw - sO * sw * ci) * xp - (cO * sw + sO * cw * ci) * yp
-    out[:, 1] = (sO * cw + cO * sw * ci) * xp - (sO * sw - cO * cw * ci) * yp
+    out[:, 0] = ((cO * cw - sO * sw * ci) * xp
+                 - (cO * sw + sO * cw * ci) * yp)
+    out[:, 1] = ((sO * cw + cO * sw * ci) * xp
+                 - (sO * sw - cO * cw * ci) * yp)
     out[:, 2] = (sw * si) * xp + (cw * si) * yp
     return out
 
@@ -64,7 +66,7 @@ def _gm_h0(runprops):
     D [km] = 1329 / sqrt(albedo) * 10^(-H/5), so
     GM(H) = G * rho * (pi/6) * D^3 = _gm_h0(runprops) * 10^(-0.6 H).
     Falls back to albedo 0.1, density 1 g/cm^3 if runprops is None or
-    predates these keys.
+    lacks these keys.
 
     Not needed for sep/pa at the epoch (see _orbit_offset); kept for
     propagating orbits away from it.
@@ -72,25 +74,26 @@ def _gm_h0(runprops):
     runprops = runprops or {}
     albedo = runprops.get("albedo", 0.1)
     density = runprops.get("density", 1.0) * 1.0e12  # g/cm^3 -> kg/km^3
-    return _G * density * (math.pi / 6.0) * (1329.0 / math.sqrt(albedo)) ** 3
+    return (_G * density * (math.pi / 6.0)
+            * (1329.0 / math.sqrt(albedo)) ** 3)
+
 
 class Population():
-    def __init__(self, reference_pop, init_params=None, detection_prob = None, runprops=None,
-                 uniforms=None):
-        # Initial Parameters -- init_params/self.wide are numpy structured
-        # scalars (see TNO_sim_lib.draw_moon_params/draw_wide_params), not
-        # class instances; runprops carries the moon/wide/orbital draw
-        # expressions population_simulator() needs per TNO. `uniforms`
-        # (TNO_sim_lib.crn_uniforms(), one array per random quantity,
-        # one entry per row of reference_pop) switches every per-object
-        # draw to common random numbers; None draws fresh ones.
+    def __init__(self, reference_pop, init_params=None, detection_prob=None,
+                 runprops=None, uniforms=None):
+        # init_params/self.wide are numpy structured scalars (see
+        # TNO_sim_lib.draw_moon_params/draw_wide_params); runprops carries
+        # the moon/wide/orbital draw expressions. `uniforms`
+        # (TNO_sim_lib.crn_uniforms(), one array per random quantity, one
+        # entry per row of reference_pop) switches every per-object draw
+        # to common random numbers; None draws fresh ones.
         self.uniforms = uniforms
         self.moonlike = init_params
         self.runprops = runprops
         self.gm_h0 = _gm_h0(runprops)
         self.wide = TNO_sim_lib.draw_wide_params(
             runprops, crn=uniforms is not None)
-        self.ref_binary_frac = self.moonlike['fb'] + self.wide['fb']
+        self.ref_binary_frac = self.moonlike["fb"] + self.wide["fb"]
 
         # Create Population
         self.popu = self.population_simulator(reference_pop)
@@ -100,53 +103,57 @@ class Population():
         self.ll_count = "DNE; missing detection probability"
         # Log population characteristics
         self._count_types()
-        self.sim_binary_frac = (self.moonlike_pop + self.wide_pop) / (self.moonlike_pop + self.wide_pop + self.single_pop)
+        self.sim_binary_frac = (
+            (self.moonlike_pop + self.wide_pop)
+            / (self.moonlike_pop + self.wide_pop + self.single_pop))
 
     def __str__(self):
-        return f'{self.type} population\n Singles: {self.single_pop}\n Moonlike: {self.moonlike_pop}\n Wide: {self.wide_pop}\n Total: {self.single_pop + self.moonlike_pop + self.wide_pop}\n Binary fraction: {self.sim_binary_frac}\n Log likelihood: {self.ll_count}\n'
+        total = self.single_pop + self.moonlike_pop + self.wide_pop
+        return (f"{self.type} population\n"
+                f" Singles: {self.single_pop}\n"
+                f" Moonlike: {self.moonlike_pop}\n"
+                f" Wide: {self.wide_pop}\n"
+                f" Total: {total}\n"
+                f" Binary fraction: {self.sim_binary_frac}\n"
+                f" Log likelihood: {self.ll_count}\n")
 
     def population_simulator(self, reference_pop=None):
         """
-        Simulate the full TNO population over every object in the data table.
+        Simulate one system per object in `reference_pop`, using this
+        Population's moon-like/wide hyperparameters (self.moonlike,
+        self.wide) and runprops' draw expressions.
 
         Parameters
         ----------
         reference_pop : pd.DataFrame
-            One row per TNO. Required columns: Name, x, y, z (geocentric), H.
-        moon_params : dict
-            Population-level parameters from emcee.
-            Keys: fb, ka, ae, ke, ai, ki, mdm, sdm
+            One row per TNO. Required columns: Name, x, y, z
+            (geocentric), H.
 
         Returns
         -------
         pd.DataFrame
-            Simulated population. Columns: Name, H, binary_type, sep, pa, dm,
-            orbital_params. H is the primary's own absolute magnitude,
-            carried straight through from `reference_pop` (not drawn/
-            simulated); sep/pa/dm/orbital_params are NaN for single
-            (non-binary) objects. H is still reported for singles, since
-            it's an observed property of the primary regardless of
-            binary_type, unlike sep/pa/dm which describe a companion that
-            doesn't exist for a single.
+            Columns: Name, H, binary_type, sep, pa, dm, params. H is the
+            primary's own absolute magnitude, carried through from
+            `reference_pop` (reported for singles too); sep/pa/dm/params
+            describe the companion and are NaN for singles.
         """
 
         n = len(reference_pop)
-        xyz = reference_pop[['x', 'y', 'z']].to_numpy(dtype=np.float64)
-        Hs = reference_pop['H'].to_numpy()
+        xyz = reference_pop[["x", "y", "z"]].to_numpy(dtype=np.float64)
+        Hs = reference_pop["H"].to_numpy()
         u = self.uniforms
 
-        # Same draw thresholds as before: single above ref_binary_frac,
-        # moonlike between wide fb and ref_binary_frac, wide below wide fb.
+        # Single above ref_binary_frac, moonlike between wide fb and
+        # ref_binary_frac, wide below wide fb.
         binary_check = np.random.rand(n) if u is None else u["binary"]
         is_single = binary_check > self.ref_binary_frac
-        is_wide = ~is_single & (binary_check <= self.wide['fb'])
-        binary_type = np.where(is_single, 'single',
-                               np.where(is_wide, 'wide', 'moonlike'))
+        is_wide = ~is_single & (binary_check <= self.wide["fb"])
+        binary_type = np.where(is_single, "single",
+                               np.where(is_wide, "wide", "moonlike"))
 
         # Wide binaries reuse the moonlike orbital-element distribution
-        # (not one derived from self.wide, which is normally inert -- see
-        # draw_wide_params), matching the original code's
-        # self.worb = self.morb. Only dm differs between the two types.
+        # (self.wide is normally inert -- see draw_wide_params); only dm
+        # differs between the two types.
         binary = np.flatnonzero(~is_single)
         nb = len(binary)
         # Under common random numbers, each binary keeps its own object's
@@ -156,18 +163,20 @@ class Population():
         orb_names = self.runprops["orb_param_names"]
         orb = TNO_sim_lib.draw_orbit_params(
             self.moonlike, self.runprops, nb,
-            None if u is None else {name: u[name][binary] for name in orb_names})
+            None if u is None
+            else {name: u[name][binary] for name in orb_names})
         orbital_params = np.column_stack([orb[name] for name in orb_names])
         wide_b = is_wide[binary]
-        dm_mean = np.where(wide_b, 0.0, self.moonlike['mdm'])
-        dm_std = np.where(wide_b, self.wide['sdm'], self.moonlike['sdm'])
+        dm_mean = np.where(wide_b, 0.0, self.moonlike["mdm"])
+        dm_std = np.where(wide_b, self.wide["sdm"], self.moonlike["sdm"])
         if u is None:
             dm_b = np.abs(np.random.normal(dm_mean, dm_std))
         else:
-            dm_b = np.abs(dm_mean + dm_std * special.ndtri(u["dm"][binary]))
+            dm_b = np.abs(dm_mean
+                          + dm_std * special.ndtri(u["dm"][binary]))
         sep_b, pa_b = self.compute_separation(xyz[binary], orbital_params)
 
-        return self._build_popu(reference_pop['Name'].to_numpy(), None, Hs,
+        return self._build_popu(reference_pop["Name"].to_numpy(), None, Hs,
                                 binary_type, binary, sep_b, pa_b, dm_b,
                                 orbital_params)
 
@@ -189,7 +198,7 @@ class Population():
         params = np.full(n, np.nan, dtype=object)
         for k, row in zip(binary, orbital_params.tolist()):
             params[k] = row
-        cols = {'Name': names}
+        cols = {"Name": names}
         if xyz is not None:
             cols.update(x=xyz[:, 0], y=xyz[:, 1], z=xyz[:, 2])
         cols.update(H=Hs, binary_type=binary_type, sep=sep, pa=pa, dm=dm,
@@ -197,25 +206,26 @@ class Population():
         return pd.DataFrame(cols)
 
     def _count_types(self):
-        counts = self.popu['binary_type'].value_counts()
-        self.single_pop = int(counts.get('single', 0))
-        self.moonlike_pop = int(counts.get('moonlike', 0))
-        self.wide_pop = int(counts.get('wide', 0))
+        counts = self.popu["binary_type"].value_counts()
+        self.single_pop = int(counts.get("single", 0))
+        self.moonlike_pop = int(counts.get("moonlike", 0))
+        self.wide_pop = int(counts.get("wide", 0))
 
     def compute_separation(self, xyz_earth, orbital_params):
         """
         Compute the sky-plane separation and position angle of TNO
         binaries, vectorized over n systems.
 
-        Propagates orbital elements to a Cartesian offset (dx, dy, dz) at
-        the reference epoch (see _orbit_offset), then projects onto the
-        sky plane. Sky-projection logic adapted from multimoon mm_relast.
+        Converts orbital elements to a Cartesian offset at the reference
+        epoch (see _orbit_offset), then projects onto the sky plane.
+        Sky-projection logic adapted from multimoon mm_relast.
 
         Parameters
         ----------
         xyz_earth : array-like, shape (n, 3)
             Geocentric J2000 ecliptic position of each primary TNO in km.
-        orbital_params : array-like, shape (n, 6), columns (a, e, i, w, Om, mu)
+        orbital_params : array-like, shape (n, 6)
+            Columns (a, e, i, w, Om, mu):
             a   [km]   semi-major axis
             e          eccentricity
             i   [deg]  inclination
@@ -225,11 +235,14 @@ class Population():
 
         Returns
         -------
-        sep : ndarray, shape (n,)  sky-plane separation in arcsec
-        pa  : ndarray, shape (n,)  position angle in degrees, North through East
+        sep : ndarray, shape (n,)
+            Sky-plane separation in arcsec.
+        pa : ndarray, shape (n,)
+            Position angle in degrees, North through East.
         """
         obs_to_prim = np.asarray(xyz_earth, dtype=np.float64).reshape(-1, 3)
-        orbital_params = np.asarray(orbital_params, dtype=np.float64).reshape(-1, 6)
+        orbital_params = np.asarray(orbital_params,
+                                    dtype=np.float64).reshape(-1, 6)
         prim_to_sat = _orbit_offset(*orbital_params.T)
 
         dist = np.linalg.norm(obs_to_prim, axis=1)
@@ -238,10 +251,12 @@ class Population():
         los = obs_to_prim / dist[:, None]
 
         # Project satellite offset onto sky plane
-        prim_to_sat_sky = prim_to_sat - los * _rowdot(prim_to_sat, los)[:, None]
+        prim_to_sat_sky = (prim_to_sat
+                           - los * _rowdot(prim_to_sat, los)[:, None])
 
         # Angular separation (arcsec)
-        sep = np.degrees(np.linalg.norm(prim_to_sat_sky, axis=1) / dist) * 3600.0
+        sep = np.degrees(np.linalg.norm(prim_to_sat_sky, axis=1)
+                         / dist) * 3600.0
 
         # Sky-plane North: ecliptic north pole (0,0,1) projected
         # perpendicular to LOS; if LOS is nearly parallel to the ecliptic
@@ -257,7 +272,8 @@ class Population():
             north_norm[polar] = np.linalg.norm(alt, axis=1)
         north /= north_norm[:, None]
 
-        # Sky-plane East: North x LOS gives increasing-ecliptic-longitude direction
+        # Sky-plane East: North x LOS, the increasing-ecliptic-longitude
+        # direction
         east = np.cross(north, los)
         east /= np.linalg.norm(east, axis=1)[:, None]
 
@@ -285,14 +301,15 @@ class Population():
 
         Adds two columns to self.popu:
               detected      bool   True if the binary would be detected
-              detect_prob   float  Probability returned by detection_prob_func
+              detect_prob   float  detection_prob_func's value
                                    (NaN for singles)
         """
         result = self.popu
-        seps = result['sep'].to_numpy()
-        dms = result['dm'].to_numpy()
+        seps = result["sep"].to_numpy()
+        dms = result["dm"].to_numpy()
 
-        candidate = (result['binary_type'].to_numpy() != 'single') & ~np.isnan(seps)
+        candidate = ((result["binary_type"].to_numpy() != "single")
+                     & ~np.isnan(seps))
         probs = np.full(len(result), np.nan)
         probs[candidate] = TNO_sim_lib.call_det_prob(
             detection_prob_func, seps[candidate], dms[candidate])
@@ -300,14 +317,17 @@ class Population():
         # Pluto/PlutoSpread build themselves without Population.__init__,
         # so may have no uniforms attribute at all.
         u = getattr(self, "uniforms", None)
-        draws = np.random.random(candidate.sum()) if u is None else u["detect"][candidate]
+        draws = (np.random.random(candidate.sum()) if u is None
+                 else u["detect"][candidate])
         detected[candidate] = draws < probs[candidate]
 
-        result['detect_prob'] = probs
-        result['detected'] = detected
+        result["detect_prob"] = probs
+        result["detected"] = detected
+
 
 class Pluto(Population):
-    def __init__(self, reference_pop=None, runprops=None, detection_prob=None):
+    def __init__(self, reference_pop=None, runprops=None,
+                 detection_prob=None):
         self.gm_h0 = _gm_h0(runprops)
         self.moonlike = 0.9
         self.wide = 0.0
@@ -319,16 +339,18 @@ class Pluto(Population):
             # binaries it misses -- the same convention as a real
             # observed csv, where an undetected companion is
             # indistinguishable from a single (voxel_counts drops NaN
-            # rows). Without this, binaries the model can never detect
-            # (e.g. sep < 0.1") counted as observed.
+            # rows), so undetectable binaries (e.g. sep < 0.1") don't
+            # count as observed.
             self.apply_detection(detection_prob)
-            missed = ~self.popu['detected']
-            self.popu.loc[missed, ['sep', 'pa', 'dm']] = np.nan
+            missed = ~self.popu["detected"]
+            self.popu.loc[missed, ["sep", "pa", "dm"]] = np.nan
 
         # Log population characteristics
         self.type = "Reference"
         self._count_types()
-        self.sim_binary_frac = (self.moonlike_pop + self.wide_pop) / (self.moonlike_pop + self.wide_pop + self.single_pop)
+        self.sim_binary_frac = (
+            (self.moonlike_pop + self.wide_pop)
+            / (self.moonlike_pop + self.wide_pop + self.single_pop))
         self.ll_count = "N/A"
 
     def population_simulator(self, reference_pop=None):
@@ -344,24 +366,24 @@ class Pluto(Population):
         y0 = d_km * np.cos(lat_rad) * np.sin(lon_rad)
         z0 = d_km * np.sin(lat_rad)
 
-
         n = 500
-        names = np.array([f'Pluto_{k}' for k in range(n)], dtype=object)
-        xyz = np.array([x0, y0, z0]) + np.random.normal(0, scatter_km, (n, 3))
+        names = np.array([f"Pluto_{k}" for k in range(n)], dtype=object)
+        xyz = (np.array([x0, y0, z0])
+               + np.random.normal(0, scatter_km, (n, 3)))
         Hs = np.full(n, H)
 
         # Check binary type
         binary_check = np.random.rand(n)
         is_single = binary_check > self.ref_binary_frac
         is_wide = ~is_single & (binary_check <= self.wide)
-        binary_type = np.where(is_single, 'single',
-                               np.where(is_wide, 'wide', 'moonlike'))
+        binary_type = np.where(is_single, "single",
+                               np.where(is_wide, "wide", "moonlike"))
 
         # Random orientation per system -- lan/aop uniform, like the
-        # model's own Om/w draws -- so this test population is reachable by
-        # the model family (a single fixed lan gave every system the same
-        # sky orientation, a PA structure the model's uniform Om can never
-        # reproduce). Wide and moonlike share the same orbit and dm here.
+        # model's own Om/w draws -- so this test population is reachable
+        # by the model family (the model's uniform Om can't reproduce a
+        # single shared sky orientation). Wide and moonlike share the
+        # same orbit and dm here.
         binary = np.flatnonzero(~is_single)
         nb = len(binary)
         lan = np.random.uniform(0.0, 360.0, nb)
@@ -391,8 +413,8 @@ class PlutoSpread(Pluto):
     """
     Pluto reference with a real spread in a, e and i, drawn from the
     model's own distribution family (see the a/e/i expressions in
-    runprops) with known true hyperparameters -- so a fit should recover a
-    peaked posterior near them, instead of the zero-spread Pluto
+    runprops) with known true hyperparameters -- so a fit should recover
+    a peaked posterior near them, instead of the zero-spread Pluto
     reference's runaway toward the param_bounds cap.
 
     Defaults (TRUTH below) keep the means near Pluto-Charon's:
@@ -406,14 +428,15 @@ class PlutoSpread(Pluto):
     ae/ke, ai/ki to still pin down only their means.
     Override any of them with a runprops "pluto_spread" dict, e.g.
     "pluto_spread": {"ka": 3, "a_max": 30000}. a_max should match the
-    scale in runprops' "a" expression, or the model can't reach the truth.
-    Everything else (positions, fb, dm, orientation, detection) is the
-    same as Pluto.
+    scale in runprops' "a" expression, or the model can't reach the
+    truth. Everything else (positions, fb, dm, orientation, detection) is
+    the same as Pluto.
     """
     TRUTH = {"ka": 8.0, "a_max": 20000.0, "ae": 2.0, "ke": 10.0,
              "ai": 15.0, "ki": 13.0}
 
-    def __init__(self, reference_pop=None, runprops=None, detection_prob=None):
+    def __init__(self, reference_pop=None, runprops=None,
+                 detection_prob=None):
         self.truth = dict(self.TRUTH)
         self.truth.update((runprops or {}).get("pluto_spread", {}))
         super().__init__(reference_pop, runprops, detection_prob)
@@ -434,15 +457,15 @@ SYNTHETIC_REFERENCES = {"Pluto": Pluto, "Pluto_spread": PlutoSpread}
 
 class ObservedPopulation:
     """
-    Thin wrapper so a real observed-binary csv (runprops' "reference_pop")
-    exposes the same `.popu`/`__str__` interface as Pluto() and
-    Population().
+    Thin wrapper so a real observed-binary csv (runprops'
+    "reference_pop") exposes the same `.popu`/`__str__` interface as
+    Pluto() and Population().
     """
     def __init__(self, popu):
         self.popu = popu
 
     def __str__(self):
-        return f'Observed population\n Total: {len(self.popu)}\n'
+        return f"Observed population\n Total: {len(self.popu)}\n"
 
 
 def build_reference_pop(runprops, det_prob):
@@ -450,7 +473,8 @@ def build_reference_pop(runprops, det_prob):
     Build the reference population a run is fit against: a synthetic
     SYNTHETIC_REFERENCES entry (np.random reseeded with runprops'
     numpy_seed first, so the same run regenerates the same reference),
-    or else the observed csv at runprops' reference_pop_file.
+    or else the observed csv at runprops' reference_pop_file (see
+    runprops.find_reference_csv()).
 
     Raises FileNotFoundError if the csv can't be found.
     """
@@ -466,5 +490,5 @@ def build_reference_pop(runprops, det_prob):
         raise FileNotFoundError(
             f"reference_pop {name!r} is not a synthetic reference "
             f"({list(SYNTHETIC_REFERENCES)}) and no csv of that name was "
-            "found next to runprops.txt")
+            "found in the run directory, runs/<objectname>/ or data/")
     return ObservedPopulation(pd.read_csv(path))

@@ -26,8 +26,8 @@ import spiceypy as spice  # noqa: E402
 import voxel_grid  # noqa: E402
 from emcee_walker import get_log_likelihood  # noqa: E402
 from population_class import Population, Pluto, PlutoSpread  # noqa: E402
-from TNO_sim_lib import (moon_params_from_array, draw_orbit_params,  # noqa: E402
-                         load_det_prob)
+from TNO_sim_lib import (  # noqa: E402
+    moon_params_from_array, draw_orbit_params, load_det_prob)
 
 # Fixed test config (a copy of runs/Example/000/runprops.txt with
 # crn_seed off): the "a" scale is 20000 km, and moon_param_names samples
@@ -35,7 +35,7 @@ from TNO_sim_lib import (moon_params_from_array, draw_orbit_params,  # noqa: E40
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        "fixture_runprops.txt")) as _f:
     BASE_RUNPROPS = commentjson.load(_f)
-fallback_det_prob = load_det_prob(BASE_RUNPROPS)
+DET_PROB = load_det_prob(BASE_RUNPROPS)
 
 
 def _log_theta(theta):
@@ -46,8 +46,7 @@ def _log_theta(theta):
 
 
 # theta order (linear; see _log_theta): fb, ka, ae, ke, ai, ki, mdm, sdm
-# Run 002's best fit, from the old (fixed-orientation, no-detection,
-# 1e-300-floor) setup.
+# A poor fit to Pluto(): run 002's best fit under an earlier model setup.
 THETA_002_BEST = [0.977, 5.51, 4.01, 2.06, 2.09, 4.85, 1.84, 0.267]
 # Close to Pluto()'s truth: fb 0.9; a -> 20000 km (vs 19591); e ~ 0;
 # i = 180 * 1069 / 2000 = 96.2 deg, tightly; dm ~ |N(1.9, 0.2)|.
@@ -63,7 +62,7 @@ def _setup(n_realizations):
     """
     cfg = dict(BASE_RUNPROPS)
     cfg["n_realizations"] = n_realizations
-    det = fallback_det_prob
+    det = DET_PROB
     np.random.seed(SEED)
     ref = Pluto(runprops=cfg, detection_prob=det)
     ref.voxel_n_obs = voxel_grid.voxel_counts(ref.popu)
@@ -112,7 +111,8 @@ class TestVoxelLikelihood(unittest.TestCase):
     def test_empty_voxel_penalty_is_bounded(self):
         """
         Moving one observed point from a populated voxel into one the
-        simulation left empty costs a few units, not the old floor's ~691.
+        simulation left empty costs a few units, not the ~691 a 1e-300
+        probability floor would cost.
         (Absolute values include a parameter-independent alpha term from
         every voxel, so compare differences.)
         """
@@ -177,7 +177,7 @@ class TestPlutoSpread(unittest.TestCase):
         cls.cfg["n_realizations"] = 10
         np.random.seed(SEED)
         cls.ref = PlutoSpread(runprops=cls.cfg,
-                              detection_prob=fallback_det_prob)
+                              detection_prob=DET_PROB)
         cls.ref.voxel_n_obs = voxel_grid.voxel_counts(cls.ref.popu)
         binaries = cls.ref.popu[cls.ref.popu["binary_type"] != "single"]
         cls.orb = np.array(binaries["params"].tolist())
@@ -197,9 +197,9 @@ class TestPlutoSpread(unittest.TestCase):
         self.assertEqual(ref.truth["ae"], PlutoSpread.TRUTH["ae"])
 
     def test_truth_beats_zero_spread(self):
-        ll_truth = _lls(THETA_SPREAD_TRUTH, self.cfg, fallback_det_prob,
+        ll_truth = _lls(THETA_SPREAD_TRUTH, self.cfg, DET_PROB,
                         self.ref)
-        ll_narrow = _lls(THETA_SPREAD_NARROW, self.cfg, fallback_det_prob,
+        ll_narrow = _lls(THETA_SPREAD_NARROW, self.cfg, DET_PROB,
                          self.ref)
         gap = np.mean(ll_truth) - np.mean(ll_narrow)
         noise = np.hypot(np.std(ll_truth), np.std(ll_narrow))
@@ -255,7 +255,7 @@ class TestVectorizedInputs(unittest.TestCase):
                         or (s >= 0.5 and d > 5))
 
         expected = np.array([scalar(s, d) for s, d in zip(sep, dm)])
-        np.testing.assert_array_equal(fallback_det_prob(sep, dm), expected)
+        np.testing.assert_array_equal(DET_PROB(sep, dm), expected)
         # Legacy scalar-only runprops expression still works (looped).
         legacy = load_det_prob({"det_prob": "lambda sep, dm: not (sep < 0.1 "
                                 "or (sep < 0.5 and dm > 12.5 * sep - 1.25) "
