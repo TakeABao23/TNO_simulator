@@ -13,12 +13,5 @@ tqdm  # progress bar for emcee's run_mcmc(progress=True)
 mpi4py
 schwimmbad
 
-# jupyter/ipykernel/nbclient/nbformat are used by main.py to
-# run emcee_walker.ipynb non-interactively
-jupyter
-ipykernel
-nbclient
-nbformat
-
 # Building the real-data reference catalog (fetch_tnbs_catalog.py) only
 astroquery

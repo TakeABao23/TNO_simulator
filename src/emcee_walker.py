@@ -1,44 +1,25 @@
 import os
-from population_class import *
-from population_plotter import *
-import TNO_sim_lib
-from TNO_sim_lib import (log_prior, moon_params_to_array, moon_params_from_array, draw_moon_params,
-                          save_walker_positions, load_walker_positions, load_det_prob)
-import voxel_grid
+
 import emcee
+import numpy as np
+import pandas as pd
 from schwimmbad import MPIPool
+
 import runprops
-
-# Set to a runs/<objectname>/<run_file> directory (relative to this
-# notebook's location, e.g. "runs/Pluto_test/000") to load run config from
-# its runprops.txt. Leave as None to use the hardcoded defaults in
-# emcee_walker() below instead. Overridable via TNO_RUN_DIR (e.g. by
-# main.py) instead of editing this file directly -- MPIPool has
-# to pickle log_posterior by reference to ship it to worker ranks, which
-# only works if this module is import()ed normally (one real module object
-# in sys.modules), so callers can no longer patch RUN_DIR by exec()ing a
-# hand-edited copy of this file into a separate namespace.
+import TNO_sim_lib
+import voxel_grid
+from population_class import Population, build_reference_pop
+from TNO_sim_lib import (log_prior, moon_params_to_array,
+                         moon_params_from_array, draw_moon_params,
+                         save_walker_positions, load_walker_positions,
+                         load_det_prob)
 
 
-class ObservedPopulation:
+def emcee_walker(run_config):
     """
-    Thin wrapper so a real observed-binary csv (loaded via runprops'
-    "reference_pop" field) exposes the same `.popu`/`__str__` interface
-    that Pluto() and Population() provide to get_log_likelihood().
-    """
-    def __init__(self, popu):
-        self.popu = popu
-
-    def __str__(self):
-        return f'Observed population\n Total: {len(self.popu)}\n'
-
-def emcee_walker(run_config=None):
-    """
-    Run the emcee ensemble sampler for the moonlike-binary population fit.
-
-    If `run_config` (e.g. the `runprops` module's `.runprops` dict) is given,
-    run parameters come from it; otherwise falls back to the hardcoded
-    defaults.
+    Run the emcee ensemble sampler for the moonlike-binary population fit,
+    with every run parameter taken from `run_config` (a runprops dict from
+    runprops.load_runprops()).
 
     Parallelized across MPI ranks via schwimmbad.MPIPool, the same pattern
     multimoon's mm_run_multi.py uses: every rank enters the pool, worker
@@ -46,72 +27,64 @@ def emcee_walker(run_config=None):
     once the master rank's `with` block below exits and closes the pool),
     and only the master rank builds the reference population and runs the
     sampler, with each walker's log_posterior call farmed out to a worker.
-    Works the same under a plain `python emcee_walker.py` (schwimmbad falls
-    back to a single-rank/serial pool) as it does under
-    `mpiexec -n <numprocs> python emcee_walker.py`.
+    MPIPool needs at least 2 ranks (`mpiexec -n 2` or more); there is no
+    serial fallback.
 
     The sampler is never reset() after burn-in -- burn-in and sampling run
     into one continuous chain (the same approach multimoon's mm_run_multi.py
     takes), with `sampler.burnin_steps` stashed so callers can tell the two
-    phases apart via get_chain(discard=...) instead of losing the burn-in
-    steps outright. This is what lets chain_plotter.plot_trace_full() show
-    the walkers actually converging, not just the already-converged tail.
+    phases apart via get_chain(discard=...). This is what lets
+    chain_plotter.plot_trace_full() show the walkers converging.
 
     If `run_config` has an `init_positions_file` (a path, absolute or
     relative to the run directory, to a CSV written by
     TNO_sim_lib.save_walker_positions()), walkers start from the positions
     in that file instead of drawing fresh from the moon_<name> expressions
-    -- e.g. to resume from a previous run's end-of-burn-in snapshot
-    (results_folder/burnin_end.csv, written right after burn-in below)
-    instead of re-paying for burn-in every time, or from its end-of-run
-    snapshot (results_folder/final_positions.csv, written after sampling).
+    -- e.g. a previous run's burnin_end.csv or final_positions.csv.
 
-    If `run_config` has a `det_prob` eval'able lambda expression (same
-    pattern as the moon/wide/orb_param_names draw expressions), it's used
-    as the detection-probability function; otherwise falls back to the
-    older `det_prob_function`-named-lookup mechanism, and then to
-    runprops.fallback_det_prob.
+    The detection-probability function is runprops' required `det_prob`
+    eval'able lambda expression (see TNO_sim_lib.load_det_prob()).
     """
-    # load config file
     nwalkers            = run_config.get("nwalkers")
     ndim                = run_config.get("ndim")
     step_count          = run_config.get("nsteps")
     burn_count          = run_config.get("nburnin")
-    numpy_seed          = run_config.get("numpy_seed")
-    ref_pop_name        = run_config.get("reference_pop")
     init_positions_file = run_config.get("init_positions_file")
     results_folder      = run_config.get("results_folder")
     param_config        = run_config
 
+    n_names = len(run_config["moon_param_names"])
+    if ndim != n_names:
+        raise ValueError(
+            f"runprops ndim is {ndim} but moon_param_names has {n_names} "
+            "entries -- they must match.")
+
     if init_positions_file and not os.path.isabs(init_positions_file):
-        init_positions_file = os.path.join(run_config["runs_file"], init_positions_file)
+        init_positions_file = os.path.join(run_config["runs_file"],
+                                           init_positions_file)
 
     # create MPIPool and its contents
     with MPIPool() as pool:
         if not pool.is_master():
+            # load_runprops() seeded np.random with numpy_seed on every
+            # rank; reseed each worker from OS entropy so they don't all
+            # replay the same np.random stream (matters with crn_seed off).
+            np.random.seed()
             pool.wait()
             return None
 
         det_prob_fn = load_det_prob(run_config)
-        if numpy_seed is not None:
-            np.random.seed(numpy_seed)
-
-        if ref_pop_name in SYNTHETIC_REFERENCES:
-            print(f"Using synthetic {ref_pop_name} population as reference")
-            reference_pop = SYNTHETIC_REFERENCES[ref_pop_name](
-                runprops=param_config, detection_prob=det_prob_fn)
-        else:
-            # runprops resolves the csv against the run directory
-            # (reference_pop_file); a bare ref_pop_name would be read
-            # relative to the cwd instead.
-            ref_pop_path = (run_config or {}).get("reference_pop_file", ref_pop_name)
-            reference_pop = ObservedPopulation(pd.read_csv(ref_pop_path))
-        # Precomputed once, here, before reference_pop is ever pickled into
-        # a sampler.args task: reference_pop.popu never changes across the
-        # whole run, but get_log_likelihood() calls this on every single
-        # walker/step otherwise -- baking it in now means every worker's
-        # freshly-unpickled copy already has it, not just this process'.
+        reference_pop = build_reference_pop(param_config, det_prob_fn)
+        print(f"Reference population: {run_config.get('reference_pop')}")
         reference_pop.voxel_n_obs = voxel_grid.voxel_counts(reference_pop.popu)
+        n_in_grid = int(reference_pop.voxel_n_obs.sum())
+        n_binaries = int(reference_pop.popu.dropna(
+            subset=list(voxel_grid.GRID_AXES)).shape[0])
+        if n_in_grid < n_binaries:
+            print(f"WARNING: {n_binaries - n_in_grid} of {n_binaries} "
+                  "observed binaries fall outside the voxel grid (see "
+                  "voxel_grid.py's edges) and are ignored by the "
+                  "likelihood.")
 
         if init_positions_file:
             print(f"Seeding {nwalkers} walkers from {init_positions_file}")
@@ -224,13 +197,13 @@ def check_autocorr(sampler, burn_count, step_count, param_names, n_tau=50,
     return tau
 
     
-def get_log_likelihood(init_params, reference_pop, det_prob, param_config, verbose = False):
+def get_log_likelihood(init_params, reference_pop, det_prob, param_config):
     """
     Log-likelihood of the observed binary population given
     runprops' n_realizations (K, default 1) simulated realizations, via voxel_grid.voxel_grid_log_likelihood(): bins detected
     binaries into a fixed 4D grid of (H, delta-magnitude, separation,
-    position-angle) and sums each voxel's Poisson log-probability of the
-    observed count given the simulated count as its rate. Summing every
+    position-angle) and sums each voxel's negative-binomial
+    log-probability of the observed count given the simulated count. Summing every
     voxel's simulated count already recovers the same total-detected-count
     constraint the old single aggregate P(N_obs | N_det_sim) term gave, on
     top of now also scoring the simulated population's *shape* across all
@@ -291,18 +264,9 @@ def get_log_likelihood(init_params, reference_pop, det_prob, param_config, verbo
     ll_count = voxel_grid.voxel_grid_log_likelihood(det, reference_pop.popu, n_obs=n_obs,
                                                     n_realizations=n_real, alpha=alpha)
     simulated_pop.ll_count = ll_count
-    '''
-    if verbose is True:
-        print(reference_pop.__str__())
-        print(simulated_pop.__str__())
-        plot_sep_vs_dm(simulated_pop, reference_pop.popu)
-        plot_pa_vs_sep(simulated_pop, reference_pop.popu)
-        plot_pa_vs_sep(simulated_pop)
-        plot_orbits(simulated_pop)
-    '''
     return ll_count
 
-def log_posterior(theta, reference_pop, det_prob, param_config, verbose = False):
+def log_posterior(theta, reference_pop, det_prob, param_config):
     """
     log_prior(params) + get_log_likelihood(params, ...); this is what emcee
     should sample, so that walker proposals outside param_bounds (e.g. a
@@ -323,11 +287,11 @@ def log_posterior(theta, reference_pop, det_prob, param_config, verbose = False)
     lp = log_prior(init_params, param_config)
     if not np.isfinite(lp):
         return -np.inf, np.nan
-    ll_count = get_log_likelihood(init_params, reference_pop, det_prob, param_config, verbose)
+    ll_count = get_log_likelihood(init_params, reference_pop, det_prob, param_config)
     return lp + ll_count, ll_count
 
 if __name__ == '__main__':
-    RUN_DIR = os.environ.get("TNO_RUN_DIR", "runs/Example")
+    RUN_DIR = os.environ.get("TNO_RUN_DIR", "runs/Example/000")
     run_config = (runprops.load_runprops(RUN_DIR, make_results_folder=runprops.is_mpi_driver()))
 
     print("run config going!")

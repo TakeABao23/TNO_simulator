@@ -110,14 +110,25 @@ def draw_moon_params(runprops):
     return _draw_record(names, exprs)
 
 
-def draw_wide_params(runprops):
+def draw_wide_params(runprops, crn=False):
     """
     Draw a fresh wide-binary hyperparameter record from runprops' wide_<name>
     expressions. Reuses moon_param_names for the field set (fb, ka, ae, ke,
     ai, ki, mdm, sdm) since wide binaries share the same parameter shape.
+
+    Population redraws this on every likelihood evaluation, so with
+    common random numbers on (`crn`), a wide_<name> expression that draws
+    from `rng` would make log-L noisy again; that raises ValueError.
     """
     names = runprops["moon_param_names"]
     exprs = [runprops[f"wide_{name}"] for name in names]
+    if crn:
+        for name, expr in zip(names, exprs):
+            if "rng" in _compile_expr(expr).co_names:
+                raise ValueError(
+                    f"crn_seed is set, but wide_{name} ({expr!r}) draws "
+                    "from rng, which is redrawn every evaluation -- use a "
+                    "constant.")
     return _draw_record(names, exprs)
 
 

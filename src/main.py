@@ -202,83 +202,71 @@ def plot_and_write(sampler, run_config, results_folder):
     return results_folder
 
 
+EXAMPLE_RUN_DIR = os.path.join("runs", "Example", "000")
+
+
+def _ask_on_driver(prompt):
+    """
+    input() on the MPI driver rank only, with the answer broadcast to
+    every rank -- only rank 0 has stdin under mpiexec, so prompting on
+    every rank would hang the workers.
+    """
+    answer = input(prompt) if runprops.is_mpi_driver() else None
+    try:
+        from mpi4py import MPI
+    except ImportError:
+        return answer
+    return MPI.COMM_WORLD.bcast(answer, root=0)
+
+
 def run(run_dir):
     """
-    Run emcee_walker.py against the runprops.txt in `run_dir`.
+    Run emcee_walker.emcee_walker() against the runprops.txt in `run_dir`.
 
     `run_dir` is a runs/<objectname>/<run_file> directory, relative to this
-    script's own directory. Sets TNO_RUN_DIR so emcee_walker.py resolves its
-    RUN_DIR, then imports and runs it: emcee_walker.emcee_walker(run_config)
-    if a run_config was found, otherwise emcee_walker.run_once().
+    script's own directory. If it has no runprops.txt, offers to run the
+    example in EXAMPLE_RUN_DIR instead.
 
-    On completion, writes posteriors.csv (one row per (step, walker) of the
-    chain, plus a leading step/ll_count column), trace/corner/parameter-vs-
-    likelihood diagnostic plots plus a burn-in-included full trace plot and
-    a per-parameter percentile/best-fit summary table (see chain_plotter.py),
-    and a first-vs-last posterior comparison plot into the run's
-    results_folder, and -- if the run reports param_names -- a
-    next_runprops.txt that a later run can use as its runprops.txt to
-    continue from this one (see write_next_runprops()).
-
-    Returns the results_folder path, or None if run_config didn't resolve
-    one.
+    Returns (results_folder, sampler, run_config) on the MPI driver rank,
+    or (None, None, None) on worker ranks. plot_and_write() then writes
+    posteriors.csv, the diagnostic plots (see chain_plotter.py), the
+    first-vs-last comparison plots, and next_runprops.txt.
     """
     run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
     if not os.path.exists(os.path.join(run_dir_abs, "runprops.txt")):
-        print(f"No runprops.txt found in {run_dir_abs} -- expected a "
-            "runs/<objectname>/<run_file> directory.")
-        print("Would you like to load an example runprops fil instead?")
-        response = input("Y/N: ")
-        if response == "Y" or response == "y":
-            run_dir = 'runs/Example'
-            run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
-        else:
+        if runprops.is_mpi_driver():
+            print(f"No runprops.txt found in {run_dir_abs} -- expected a "
+                  "runs/<objectname>/<run_file> directory.")
+        response = _ask_on_driver(
+            f"Run the example in {EXAMPLE_RUN_DIR} instead? Y/N: ")
+        if response.strip().lower() != "y":
             raise FileNotFoundError(
-                f"No runprops.txt found in {run_dir_abs}, no example loaded. Exiting."
-            )
+                f"No runprops.txt found in {run_dir_abs}, no example "
+                "loaded. Exiting.")
+        run_dir = EXAMPLE_RUN_DIR
+        run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
 
-    # Passed via env var (read by emcee_walker.py's own RUN_DIR line) rather
-    # than exec()ing a hand-patched copy of the module into a separate
-    # namespace: emcee_walker()'s MPIPool has to pickle log_posterior by
-    # reference to ship it to worker ranks, which only resolves correctly
-    # if this is the one real `emcee_walker` module object in sys.modules,
-    # not a lookalike copy living in its own namespace dict.
-    os.environ["TNO_RUN_DIR"] = run_dir
+    import emcee_walker
+    run_config = runprops.load_runprops(
+        run_dir_abs, make_results_folder=runprops.is_mpi_driver())
+    if run_config is None:
+        raise ValueError(
+            f"{run_dir_abs} is not a runs/<objectname>/<run_file> (or "
+            "results/...) directory, so load_runprops() can't use it.")
 
-    original_cwd = os.getcwd()
-    os.chdir(TNO_SIM_DIR)
+    results_folder = run_config.get("results_folder")
+    if results_folder:
+        runprops.mark_running(results_folder, run_dir)
     try:
-        import emcee_walker
-        run_config = (runprops.load_runprops(run_dir, make_results_folder=runprops.is_mpi_driver())
-                      if run_dir else None)
-        if run_config is not None:
-            print("run config going!")
-            results_folder = run_config.get("results_folder")
-            if results_folder:
-                runprops.mark_running(results_folder, run_dir)
-            try:
-                sampler = emcee_walker.emcee_walker(run_config)
-            except BaseException:
-                if results_folder:
-                    runprops.mark_crashed(results_folder)
-                raise
-        else:
-            print("no run config, running once")
-            emcee_walker.run_once()
-            sampler = None
-            results_folder = None
-    finally:
-        os.chdir(original_cwd)
+        sampler = emcee_walker.emcee_walker(run_config)
+    except BaseException:
+        if results_folder:
+            runprops.mark_crashed(results_folder)
+        raise
 
-    if not results_folder and not runprops.is_mpi_driver():
-        return None, None, None  # MPI worker rank: the driver reports results
     if not results_folder:
-        print("Run complete, but no runprops results_folder was reported "
-              "(RUN_DIR may not have resolved to a valid run).")
-        return results_folder, None, None # ends run here
-    else:
-        print(f"Run complete. Results in {results_folder}")
-        
+        return None, None, None  # MPI worker rank: the driver reports
+    print(f"Run complete. Results in {results_folder}")
     return results_folder, sampler, run_config
 
 
