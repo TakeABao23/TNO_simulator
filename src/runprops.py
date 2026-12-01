@@ -1,4 +1,4 @@
-import commentjson as json
+import commentjson
 import json as stdjson
 import os
 import re
@@ -23,6 +23,21 @@ def _synthetic_reference_names():
     """Names of population_class.SYNTHETIC_REFERENCES (imported lazily)."""
     from population_class import SYNTHETIC_REFERENCES
     return SYNTHETIC_REFERENCES
+
+
+def find_reference_csv(name, run_dir, sim_root):
+    """
+    Path to the observed-binary csv `name`, looked up in order: the run
+    directory itself (or a results folder's own copy), its parent
+    runs/<objectname>/ directory, then the shared <project>/data/
+    directory. None if it is in none of them.
+    """
+    for folder in (run_dir, os.path.dirname(run_dir),
+                   os.path.join(sim_root, "data")):
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            return path
+    return None
 
 
 def set_runprops_value(text, key, value):
@@ -80,7 +95,7 @@ def load_runprops(run_dir=".", filename="runprops.txt",
 
     print("Read the runprops.txt file")
     with open(filepath) as f:
-        runprops = json.load(f)
+        runprops = commentjson.load(f)
     runprops['chain_file'] = None
     runprops['runs_file'] = run_dir
 
@@ -121,10 +136,9 @@ def load_runprops(run_dir=".", filename="runprops.txt",
     ref_pop = runprops.get('reference_pop')
     ref_pop_path = None
     if ref_pop and ref_pop not in _synthetic_reference_names():
-        candidate = os.path.join(run_dir, ref_pop)
-        if os.path.exists(candidate):
-            ref_pop_path = candidate
-            runprops['reference_pop_file'] = candidate
+        ref_pop_path = find_reference_csv(ref_pop, run_dir, sim_root)
+        if ref_pop_path is not None:
+            runprops['reference_pop_file'] = ref_pop_path
     run_chain = os.path.join(run_dir, 'chain.h5')
     if kind == "results" and os.path.exists(run_chain):
         runprops['chain_file'] = run_chain
@@ -225,3 +239,117 @@ def ensure_results_folder(results_folder):
         with open(os.path.join(results_folder, "runprops.txt"), "w") as f:
             f.write(text)
     mark_running(results_folder)
+
+
+def _add_runprops_value(text, key, value, comment):
+    """
+    Insert `key`: `value` (with a preceding `comment` line) into `text`,
+    right after the "numpy_seed" line, or after the opening brace if there
+    is none.
+    """
+    entry = f'    # {comment}\n    "{key}": {stdjson.dumps(value)},\n'
+    match = re.search(r'^\s*"numpy_seed".*\n', text, re.M)
+    if match is None:
+        match = re.search(r"\{[^\n]*\n", text)
+    return text[:match.end()] + entry + text[match.end():]
+
+
+def _set_comment_above(text, key, comment_lines):
+    """
+    Replace the contiguous block of comment lines directly above `key`'s
+    line in `text` with `comment_lines` (inserting one if there is none).
+    Returns `text` unchanged if `key` isn't in it.
+    """
+    lines = text.split("\n")
+    for idx, line in enumerate(lines):
+        if re.match(r'\s*"%s"\s*:' % re.escape(key), line):
+            break
+    else:
+        return text
+    start = idx
+    while start > 0 and lines[start - 1].lstrip().startswith("#"):
+        start -= 1
+    indent = re.match(r"\s*", lines[idx]).group()
+    block = [f"{indent}# {comment}" for comment in comment_lines]
+    return "\n".join(lines[:start] + block + lines[idx:])
+
+
+def _next_run_file(run_file):
+    """
+    Increment a run number: "002" -> "003", or for a "<series>.<number>"
+    run number (e.g. one series per branch/model change), only the number
+    -- "2.003" -> "2.004" -- keeping its zero-padding. None if `run_file`
+    isn't numbered like either (e.g. "debug").
+    """
+    series, _, number = run_file.rpartition(".")
+    if not number.isdigit() or (series and not series.isdigit()):
+        return None
+    return series + "." * bool(series) + str(int(number) + 1).zfill(len(number))
+
+
+def write_next_runprops(best_sample, param_names, run_config, results_folder):
+    """
+    Write a next_runprops.txt into `results_folder` that a later run can
+    use directly as its runs/<objectname>/<run_file>/runprops.txt to
+    continue from this one.
+
+    It is this run's own runprops.txt (already copied into results_folder
+    by load_runprops()), comments and all, with only these changed:
+      init_positions_file  this run's final_positions.csv, relative to the
+                           runs/<objectname>/<run_file> directory (so it
+                           works from any sibling run directory)
+      moon_<name>          `best_sample` (the maximum-posterior sample) --
+                           unused while init_positions_file is set, but a
+                           record of this run's best fit
+      run_file             incremented, e.g. "002" -> "003" or
+                           "2.003" -> "2.004" (see _next_run_file())
+      RunGoal              notes which run this continues from
+    and the comment above "moon_param_names" rewritten to say where the
+    moon_<name> values came from.
+    """
+    source_path = os.path.join(results_folder, "runprops.txt")
+    with open(source_path) as f:
+        text = f.read()
+
+    replacements = {f"moon_{name}": repr(float(value))
+                    for name, value in zip(param_names, best_sample)}
+
+    run_file = str(run_config.get("run_file"))
+    next_run_file = _next_run_file(run_file)
+    if next_run_file is not None:
+        replacements["run_file"] = next_run_file
+    replacements["RunGoal"] = (f"Continue from run {run_file} "
+                               f"({os.path.basename(results_folder)})")
+
+    final_path = os.path.join(results_folder, "final_positions.csv")
+    if os.path.exists(final_path):
+        replacements["init_positions_file"] = os.path.relpath(
+            final_path, run_config["runs_file"])
+    else:
+        print(f"No {final_path}; next_runprops.txt will draw fresh "
+              "walker positions instead of continuing from this run.")
+
+    for key, value in replacements.items():
+        updated = set_runprops_value(text, key, value)
+        if updated is None:
+            updated = _add_runprops_value(
+                text, key, value,
+                f"Added by run {run_file}'s write_next_runprops()")
+        text = updated
+
+    text = _set_comment_above(text, "moon_param_names", [
+        "Moon-like binary parameters: names (fixes the structured-array field",
+        "order and emcee's flat theta order) and one draw expression per name,",
+        "each eval'd with `rng` (a numpy Generator) in scope. Unused while",
+        "init_positions_file is set; these are run "
+        f"{run_file}'s maximum-posterior values",
+        f"({os.path.basename(results_folder)}).",
+    ])
+
+    # Fail here, not at the start of the next run, if the edit broke it.
+    commentjson.loads(text)
+
+    output_path = os.path.join(results_folder, "next_runprops.txt")
+    with open(output_path, "w") as f:
+        f.write(text)
+    return output_path

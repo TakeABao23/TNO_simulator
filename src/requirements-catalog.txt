@@ -1,0 +1,5 @@
+# Only for rebuilding the observed catalogs in data/ with
+# fetch_tnbs_catalog.py; the simulator itself doesn't need these.
+-r requirements.txt
+astroquery==0.4.11
+astropy==8.0.2

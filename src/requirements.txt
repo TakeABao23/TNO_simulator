@@ -1,17 +1,19 @@
-numpy
-pandas
-scipy
-matplotlib
-corner  # trace/corner/likelihood chain diagnostic plots, see chain_plotter.py
-spiceypy
-emcee
-commentjson
-gitpython
-tqdm  # progress bar for emcee's run_mcmc(progress=True)
+# Simulator runtime (main.py / emcee_walker.py). Pinned to the versions
+# the current runs were made with, Python 3.12.
+numpy==2.5.1
+pandas==3.0.5
+scipy==1.18.0
+matplotlib==3.11.1
+corner==2.3.0  # chain diagnostic plots, see chain_plotter.py
+emcee==3.1.6
+commentjson==0.9.0
+GitPython==3.1.55  # records the commit hash in each run's runprops
+tqdm==4.69.0  # progress bar for emcee's run_mcmc(progress=True)
 
-# MPI-parallelize emcee_walker() across ranks, same as multimoon's mm_run_multi.py
-mpi4py
-schwimmbad
+# MPI-parallelize emcee_walker() across ranks, same as multimoon
+mpi4py==4.1.2
+schwimmbad==0.4.2
 
-# Building the real-data reference catalog (fetch_tnbs_catalog.py) only
-astroquery
+# Tests only: tests/test_likelihood.py checks the vectorized orbit
+# projection against spice.conics
+spiceypy==8.1.2

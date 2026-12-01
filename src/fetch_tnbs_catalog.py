@@ -33,7 +33,7 @@ Conventions:
   * H is the primary's own H_V: the pages give combined-light H_V, so
     H = H_combined + 2.5 log10(1 + 10^(-0.4 dm)).
 
-Usage (needs astroquery, which the simulator itself does not):
+Usage (needs requirements-catalog.txt, which the simulator does not):
     python fetch_tnbs_catalog.py [--all-instruments] [--max-sep-km KM]
                                  [--out OUT.csv] [--cache tnbs_cache]
 """
@@ -194,15 +194,17 @@ def main():
                              "20000, the model's largest semi-major "
                              "axis); default: no cut")
     parser.add_argument("--out", default=None,
-                        help="output csv (default: runs/TNBS/"
+                        help="output csv (default: <project>/data/"
                              "tnbs_first_detections_{hst,all}[_close]"
                              ".csv)")
     parser.add_argument("--cache", default="tnbs_cache",
                         help="directory for downloaded HTML pages")
     args = parser.parse_args()
     if args.out is None:
+        project = os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))
         args.out = os.path.join(
-            "runs", "TNBS", "tnbs_first_detections_"
+            project, "data", "tnbs_first_detections_"
             + ("hst" if args.hst_only else "all")
             + ("" if args.max_sep_km is None else "_close") + ".csv")
     os.makedirs(args.cache, exist_ok=True)

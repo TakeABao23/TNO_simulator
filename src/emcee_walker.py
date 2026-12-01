@@ -46,18 +46,18 @@ def emcee_walker(run_config):
     eval'able lambda expression (see TNO_sim_lib.load_det_prob()).
     """
     nwalkers            = run_config.get("nwalkers")
-    ndim                = run_config.get("ndim")
+    ndim                = len(run_config["moon_param_names"])
     step_count          = run_config.get("nsteps")
     burn_count          = run_config.get("nburnin")
     init_positions_file = run_config.get("init_positions_file")
     results_folder      = run_config.get("results_folder")
     param_config        = run_config
 
-    n_names = len(run_config["moon_param_names"])
-    if ndim != n_names:
+    # ndim is len(moon_param_names); older runprops also state it.
+    if run_config.get("ndim", ndim) != ndim:
         raise ValueError(
-            f"runprops ndim is {ndim} but moon_param_names has {n_names} "
-            "entries -- they must match.")
+            f"runprops ndim is {run_config['ndim']} but moon_param_names "
+            f"has {ndim} entries -- remove ndim or make them match.")
 
     if init_positions_file and not os.path.isabs(init_positions_file):
         init_positions_file = os.path.join(run_config["runs_file"],
@@ -289,10 +289,3 @@ def log_posterior(theta, reference_pop, det_prob, param_config):
         return -np.inf, np.nan
     ll_count = get_log_likelihood(init_params, reference_pop, det_prob, param_config)
     return lp + ll_count, ll_count
-
-if __name__ == '__main__':
-    RUN_DIR = os.environ.get("TNO_RUN_DIR", "runs/Example/000")
-    run_config = (runprops.load_runprops(RUN_DIR, make_results_folder=runprops.is_mpi_driver()))
-
-    print("run config going!")
-    emcee_walker(run_config)

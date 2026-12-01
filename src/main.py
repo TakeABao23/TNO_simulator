@@ -1,145 +1,25 @@
 #!/usr/bin/env python3
 """
-Run emcee_walker.py against a runprops.txt without hand-editing the
-script's RUN_DIR line.
+Run the emcee population fit for one runs/<objectname>/<run_file>
+directory, then write its posteriors, diagnostic plots and
+next_runprops.txt into a new results/ folder.
 
-Usage:
-    python main.py runs/Pluto_test/000
-    mpiexec -n <numprocs> python main.py runs/Pluto_test/000
+Usage (MPIPool needs at least 2 processes):
+    mpiexec -n <numprocs> python src/main.py runs/Example/000
 
-`run_dir` is a runs/<objectname>/<run_file> directory, relative to this
-script's own directory (same convention as emcee_walker.py's RUN_DIR).
+`run_dir` may be given relative to the current directory or to the
+project root (the folder holding runs/, results/, data/ and src/).
 """
 import argparse
-import json
 import os
-import re
 
-import commentjson
 import numpy as np
 
 import chain_plotter
 import plot_posterior_result
 import runprops
 
-TNO_SIM_DIR = os.path.dirname(os.path.abspath(__file__))
-
-
-_set_runprops_value = runprops.set_runprops_value
-
-
-def _add_runprops_value(text, key, value, comment):
-    """
-    Insert `key`: `value` (with a preceding `comment` line) into `text`,
-    right after the "numpy_seed" line, or after the opening brace if there
-    is none.
-    """
-    entry = f'    # {comment}\n    "{key}": {json.dumps(value)},\n'
-    match = re.search(r'^\s*"numpy_seed".*\n', text, re.M)
-    if match is None:
-        match = re.search(r"\{[^\n]*\n", text)
-    return text[:match.end()] + entry + text[match.end():]
-
-
-def _set_comment_above(text, key, comment_lines):
-    """
-    Replace the contiguous block of comment lines directly above `key`'s
-    line in `text` with `comment_lines` (inserting one if there is none).
-    Returns `text` unchanged if `key` isn't in it.
-    """
-    lines = text.split("\n")
-    for idx, line in enumerate(lines):
-        if re.match(r'\s*"%s"\s*:' % re.escape(key), line):
-            break
-    else:
-        return text
-    start = idx
-    while start > 0 and lines[start - 1].lstrip().startswith("#"):
-        start -= 1
-    indent = re.match(r"\s*", lines[idx]).group()
-    block = [f"{indent}# {comment}" for comment in comment_lines]
-    return "\n".join(lines[:start] + block + lines[idx:])
-
-
-def _next_run_file(run_file):
-    """
-    Increment a run number: "002" -> "003", or for a "<series>.<number>"
-    run number (e.g. one series per branch/model change), only the number
-    -- "2.003" -> "2.004" -- keeping its zero-padding. None if `run_file`
-    isn't numbered like either (e.g. "debug").
-    """
-    series, _, number = run_file.rpartition(".")
-    if not number.isdigit() or (series and not series.isdigit()):
-        return None
-    return series + "." * bool(series) + str(int(number) + 1).zfill(len(number))
-
-
-def write_next_runprops(best_sample, param_names, run_config, results_folder):
-    """
-    Write a next_runprops.txt into `results_folder` that a later run can
-    use directly as its runs/<objectname>/<run_file>/runprops.txt to
-    continue from this one.
-
-    It is this run's own runprops.txt (already copied into results_folder
-    by runprops.load_runprops), comments and all, with only these changed:
-      init_positions_file  this run's final_positions.csv, relative to the
-                           runs/<objectname>/<run_file> directory (so it
-                           works from any sibling run directory)
-      moon_<name>          `best_sample` (the maximum-posterior sample) --
-                           unused while init_positions_file is set, but a
-                           record of this run's best fit
-      run_file             incremented, e.g. "002" -> "003" or
-                           "2.003" -> "2.004" (see _next_run_file())
-      RunGoal              notes which run this continues from
-    and the comment above "moon_param_names" rewritten to say where the
-    moon_<name> values came from.
-    """
-    source_path = os.path.join(results_folder, "runprops.txt")
-    with open(source_path) as f:
-        text = f.read()
-
-    replacements = {f"moon_{name}": repr(float(value))
-                    for name, value in zip(param_names, best_sample)}
-
-    run_file = str(run_config.get("run_file"))
-    next_run_file = _next_run_file(run_file)
-    if next_run_file is not None:
-        replacements["run_file"] = next_run_file
-    replacements["RunGoal"] = (f"Continue from run {run_file} "
-                               f"({os.path.basename(results_folder)})")
-
-    final_path = os.path.join(results_folder, "final_positions.csv")
-    if os.path.exists(final_path):
-        replacements["init_positions_file"] = os.path.relpath(
-            final_path, run_config["runs_file"])
-    else:
-        print(f"No {final_path}; next_runprops.txt will draw fresh "
-              "walker positions instead of continuing from this run.")
-
-    for key, value in replacements.items():
-        updated = _set_runprops_value(text, key, value)
-        if updated is None:
-            updated = _add_runprops_value(
-                text, key, value,
-                f"Added by run {run_file}'s write_next_runprops()")
-        text = updated
-
-    text = _set_comment_above(text, "moon_param_names", [
-        "Moon-like binary parameters: names (fixes the structured-array field",
-        "order and emcee's flat theta order) and one draw expression per name,",
-        "each eval'd with `rng` (a numpy Generator) in scope. Unused while",
-        "init_positions_file is set; these are run "
-        f"{run_file}'s maximum-posterior values",
-        f"({os.path.basename(results_folder)}).",
-    ])
-
-    # Fail here, not at the start of the next run, if the edit broke it.
-    commentjson.loads(text)
-
-    output_path = os.path.join(results_folder, "next_runprops.txt")
-    with open(output_path, "w") as f:
-        f.write(text)
-    return output_path
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def plot_and_write(sampler, run_config, results_folder):
@@ -192,7 +72,7 @@ def plot_and_write(sampler, run_config, results_folder):
         best_sample = samples[np.argmax(log_probs)]
         runprops.ensure_results_folder(results_folder)
         try:
-            next_runprops_path = write_next_runprops(
+            next_runprops_path = runprops.write_next_runprops(
                 best_sample, param_names, run_config, results_folder
             )
             print(f"Next-run runprops written to {next_runprops_path}")
@@ -219,12 +99,22 @@ def _ask_on_driver(prompt):
     return MPI.COMM_WORLD.bcast(answer, root=0)
 
 
+def _resolve_run_dir(run_dir):
+    """
+    Absolute path of `run_dir`: as given if it exists relative to the
+    current directory, otherwise relative to PROJECT_DIR.
+    """
+    if os.path.isdir(run_dir):
+        return os.path.abspath(run_dir)
+    return os.path.join(PROJECT_DIR, run_dir)
+
+
 def run(run_dir):
     """
     Run emcee_walker.emcee_walker() against the runprops.txt in `run_dir`.
 
-    `run_dir` is a runs/<objectname>/<run_file> directory, relative to this
-    script's own directory. If it has no runprops.txt, offers to run the
+    `run_dir` is a runs/<objectname>/<run_file> directory (see
+    _resolve_run_dir()). If it has no runprops.txt, offers to run the
     example in EXAMPLE_RUN_DIR instead.
 
     Returns (results_folder, sampler, run_config) on the MPI driver rank,
@@ -232,7 +122,7 @@ def run(run_dir):
     posteriors.csv, the diagnostic plots (see chain_plotter.py), the
     first-vs-last comparison plots, and next_runprops.txt.
     """
-    run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
+    run_dir_abs = _resolve_run_dir(run_dir)
     if not os.path.exists(os.path.join(run_dir_abs, "runprops.txt")):
         if runprops.is_mpi_driver():
             print(f"No runprops.txt found in {run_dir_abs} -- expected a "
@@ -244,7 +134,7 @@ def run(run_dir):
                 f"No runprops.txt found in {run_dir_abs}, no example "
                 "loaded. Exiting.")
         run_dir = EXAMPLE_RUN_DIR
-        run_dir_abs = os.path.join(TNO_SIM_DIR, run_dir)
+        run_dir_abs = _resolve_run_dir(run_dir)
 
     import emcee_walker
     run_config = runprops.load_runprops(
@@ -285,6 +175,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__,
                                       formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir",
-                         help="runs/<objectname>/<run_file> directory, relative to TNO_simulator/")
+                         help="runs/<objectname>/<run_file> directory")
     args = parser.parse_args()
     main(args.run_dir)
