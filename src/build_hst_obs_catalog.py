@@ -8,10 +8,15 @@ Input (data/tno_observation_table.csv, no header), one row per visit:
 
 Output has the same columns as fetch_tnbs_catalog.py's
 tnbs_first_detections_*.csv, filled as far as these data allow, plus
-provenance columns. One row per input visit (or per object's earliest
-visit with --first-only). Every row is a target, so it can be used
-directly as a run's reference_pop: rows without a resolved companion
-have NaN sep/pa and count as targets with no detected binary.
+provenance columns. One row per object: its earliest visit with a
+resolved companion (tnbs_resolved) if it has one, otherwise its
+earliest visit; n_visits counts all of its visits. --all-visits keeps
+every visit instead, flagging the chosen one in `selected`. Writes
+data/hst_tno_observations_unique.csv (one per object) or, with
+--all-visits, data/hst_tno_observations.csv. Every row
+is a target, so it can be used directly as a run's reference_pop: rows
+without a resolved companion have NaN sep/pa and count as targets with
+no detected binary.
 
 Where each column comes from:
   * obs_time_utc -- MAST: midpoint of the visit's science exposures
@@ -39,7 +44,7 @@ offline and fast. Needs requirements-catalog.txt.
 
 Usage:
     python src/build_hst_obs_catalog.py [--table TABLE.csv]
-        [--out OUT.csv] [--first-only] [--cache DIR]
+        [--out OUT.csv] [--all-visits] [--cache DIR]
 """
 import argparse
 import json
@@ -59,7 +64,8 @@ from fetch_tnbs_catalog import (AU_KM, BASE_URL, ecliptic_pa,
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TABLE = PROJECT_ROOT / "data" / "tno_observation_table.csv"
-DEFAULT_OUT = PROJECT_ROOT / "data" / "hst_tno_observations.csv"
+DEFAULT_OUT = PROJECT_ROOT / "data" / "hst_tno_observations_unique.csv"
+DEFAULT_OUT_ALL = PROJECT_ROOT / "data" / "hst_tno_observations.csv"
 DEFAULT_CACHE = PROJECT_ROOT / "results" / "catalog_cache"
 
 # Same order as the tnbs_first_detections_*.csv catalogs.
@@ -244,10 +250,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     parser.add_argument("--table", default=str(DEFAULT_TABLE),
                         help="visit table csv (default: %(default)s)")
-    parser.add_argument("--out", default=str(DEFAULT_OUT),
-                        help="output csv (default: %(default)s)")
-    parser.add_argument("--first-only", action="store_true",
-                        help="keep only each object's earliest visit")
+    parser.add_argument("--out", default=None,
+                        help=f"output csv (default: {DEFAULT_OUT}, or "
+                             f"{DEFAULT_OUT_ALL} with --all-visits)")
+    parser.add_argument("--all-visits", action="store_true",
+                        help="keep every visit, not one per object")
     parser.add_argument("--match-days", type=float, default=0.5,
                         help="max gap between a visit and a TNBS "
                              "astrometry row to use it [days] "
@@ -258,6 +265,8 @@ def main():
                         help="parallel HORIZONS queries (default: "
                              "%(default)s)")
     args = parser.parse_args()
+    if args.out is None:
+        args.out = str(DEFAULT_OUT_ALL if args.all_visits else DEFAULT_OUT)
     cache = Path(args.cache)
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -321,11 +330,16 @@ def main():
                               tnbs_of.get(obs["designation"]),
                               args.match_days))
     catalog = pd.DataFrame(rows)
-    t = pd.to_datetime(catalog["obs_time_utc"])
-    catalog["first_obs"] = (t == t.groupby(catalog["designation"])
-                            .transform("min")) & t.notna()
-    if args.first_only:
-        catalog = catalog[catalog["first_obs"]]
+    catalog["n_visits"] = catalog.groupby("designation")[
+        "designation"].transform("size")
+    # Per object: earliest resolved visit, else earliest visit.
+    order = catalog.assign(t=pd.to_datetime(catalog["obs_time_utc"]))
+    order = order.sort_values(["tnbs_resolved", "t"],
+                              ascending=[False, True], na_position="last")
+    chosen = order.drop_duplicates("designation").index
+    catalog["selected"] = catalog.index.isin(chosen)
+    if not args.all_visits:
+        catalog = catalog[catalog["selected"]]
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     catalog.to_csv(args.out, index=False)
