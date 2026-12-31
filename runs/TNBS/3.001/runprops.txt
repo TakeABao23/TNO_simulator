@@ -11,11 +11,11 @@
     # Run properties
     "objectname" : "TNBS",
     "run_file": "3.001",
-    "reference_pop": "tnbs_first_detections_hst.csv",	# observed binaries (Name,x,y,z,H,sep,pa,dm) alongside this runprops.txt; built by fetch_tnbs_catalog.py
+    "reference_pop": "tnbs_hst.csv",	# observed binaries (Name,x,y,z,H,sep,pa,dm) alongside this runprops.txt; built by fetch_tnbs_catalog.py
     "det_prob_function": "det_prob",	# legacy: name of a same-named Python function in emcee_walker.py's globals(); superseded by "det_prob" below when present
     # Empirical HST detection boundary, the tightest
     # dm_max = c + b log10(sep) containing every binary in
-    # tnbs_first_detections_hst.csv (Eris and 1995 TL8 lie on it), above a
+    # tnbs_hst.csv (Eris and 1995 TL8 lie on it), above a
     # 0.01" floor (smallest observed sep 0.013") and capped at 7.0 (largest
     # observed dm 6.7). A placeholder until a published HST sensitivity is
     # used: it's fit to the same data being modeled, and assumes 100%

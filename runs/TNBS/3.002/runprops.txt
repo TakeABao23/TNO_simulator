@@ -5,17 +5,17 @@
     "time": "autogenerate",
     "user": "autogenerate",
     "TNO_simulator commit hash": "autogenerate",
-    "RunGoal" : "Continue 3.001 for 100000 steps on close binaries only (tnbs_first_detections_hst_close.csv: the 97 HST binaries with projected sep <= 20000 km, the model's largest semi-major axis; 13 wider dropped, incl. Eris and Gonggong), mdm bounded to [0, 5] (3.001's walker 13 was trapped at mdm ~8 where nothing passes det_prob's dm <= 7 cap; it is replaced by a jittered copy of another walker in init_positions.csv)",
+    "RunGoal" : "Continue 3.001 for 100000 steps on close binaries only (tnbs_hst_close.csv: the 97 HST binaries with projected sep <= 20000 km, the model's largest semi-major axis; 13 wider dropped, incl. Eris and Gonggong), mdm bounded to [0, 5] (3.001's walker 13 was trapped at mdm ~8 where nothing passes det_prob's dm <= 7 cap; it is replaced by a jittered copy of another walker in init_positions.csv)",
     "verbose" : true,
 
     # Run properties
     "objectname" : "TNBS",
     "run_file": "3.002",
-    "reference_pop": "tnbs_first_detections_hst_close.csv",	# observed binaries (Name,x,y,z,H,sep,pa,dm) alongside this runprops.txt; built by fetch_tnbs_catalog.py
+    "reference_pop": "tnbs_hst_close.csv",	# observed binaries (Name,x,y,z,H,sep,pa,dm) alongside this runprops.txt; built by fetch_tnbs_catalog.py
     "det_prob_function": "det_prob",	# legacy: name of a same-named Python function in emcee_walker.py's globals(); superseded by "det_prob" below when present
     # Empirical HST detection boundary, the tightest
     # dm_max = c + b log10(sep) containing every binary in
-    # tnbs_first_detections_hst.csv (Eris and 1995 TL8 lie on it; kept
+    # tnbs_hst.csv (Eris and 1995 TL8 lie on it; kept
     # unchanged for the close-only catalog, since it describes HST, not
     # the sample), above a
     # 0.01" floor (smallest observed sep 0.013") and capped at 7.0 (largest

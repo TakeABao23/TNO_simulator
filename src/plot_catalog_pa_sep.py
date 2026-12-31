@@ -7,7 +7,7 @@ arcsec; color = delta magnitude), but for a catalog csv in data/.
 
 Usage (from TNO_simulator/ or src/):
     python src/plot_catalog_pa_sep.py
-    python src/plot_catalog_pa_sep.py data/tnbs_first_detections_hst.csv
+    python src/plot_catalog_pa_sep.py data/tnbs_hst.csv
     python src/plot_catalog_pa_sep.py --log --show
 
 Figures are saved to results/reference_plots/.
@@ -20,7 +20,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CATALOG = PROJECT_ROOT / "data" / "tnbs_first_detections_hst.csv"
+DEFAULT_CATALOG = PROJECT_ROOT / "data" / "tnbs_hst.csv"
 OUTPUT_DIR = PROJECT_ROOT / "results" / "reference_plots"
 
 

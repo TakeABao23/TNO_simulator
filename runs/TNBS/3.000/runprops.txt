@@ -5,13 +5,13 @@
     "time": "autogenerate",
     "user": "autogenerate",
     "TNO_simulator commit hash": "autogenerate",
-    "RunGoal" : "First fit to real data: the first HST detection of each of the 110 TNBS binaries with HST astrometry (tnbs_first_detections_hst.csv, from fetch_tnbs_catalog.py). Fresh start from the prior; detections only, so fb is unconstrained from above",
+    "RunGoal" : "First fit to real data: the first HST detection of each of the 110 TNBS binaries with HST astrometry (tnbs_hst.csv, from fetch_tnbs_catalog.py). Fresh start from the prior; detections only, so fb is unconstrained from above",
     "verbose" : true,
 
     # Run properties
     "objectname" : "TNBS",
     "run_file": "3.000",
-    "reference_pop": "tnbs_first_detections_hst.csv",	# observed binaries (Name,x,y,z,H,sep,pa,dm) alongside this runprops.txt; built by fetch_tnbs_catalog.py
+    "reference_pop": "tnbs_hst.csv",	# observed binaries (Name,x,y,z,H,sep,pa,dm) alongside this runprops.txt; built by fetch_tnbs_catalog.py
     "det_prob_function": "det_prob",	# legacy: name of a same-named Python function in emcee_walker.py's globals(); superseded by "det_prob" below when present
     "det_prob": "lambda sep, dm: (sep >= 0.1) & ((sep >= 0.5) | (dm <= 12.5 * sep - 1.25)) & ((sep < 0.5) | (dm <= 5))",	# default detection-probability function (same logic as runprops.fallback_det_prob), runprops-driven like the moon/wide/orb draw expressions
 

@@ -195,7 +195,7 @@ def main():
                              "axis); default: no cut")
     parser.add_argument("--out", default=None,
                         help="output csv (default: <project>/data/"
-                             "tnbs_first_detections_{hst,all}[_close]"
+                             "tnbs_{hst,all}[_close]"
                              ".csv)")
     parser.add_argument("--cache", default="tnbs_cache",
                         help="directory for downloaded HTML pages")
@@ -204,7 +204,7 @@ def main():
         project = os.path.dirname(
             os.path.dirname(os.path.abspath(__file__)))
         args.out = os.path.join(
-            project, "data", "tnbs_first_detections_"
+            project, "data", "tnbs_"
             + ("hst" if args.hst_only else "all")
             + ("" if args.max_sep_km is None else "_close") + ".csv")
     os.makedirs(args.cache, exist_ok=True)
