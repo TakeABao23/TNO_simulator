@@ -90,14 +90,12 @@ def parse_time(text):
             + float(hours) * u.hour)
 
 
-def parse_page(page_html, hst_only=True):
+def parse_astrometry(page_html, hst_only=True):
     """
-    Combined H_V, delta-mag and the earliest astrometry row of one system
-    page -- the earliest HST row if `hst_only` -- or None for the
-    astrometry if the page has no (HST) rows.
+    Every row of one system page's "Astrometric observations" table (only
+    HST rows if `hst_only`), as lists of cell text: [time, instrument,
+    RA, Dec, delta_au, dx, dx_err, dy, dy_err, ...].
     """
-    hv = re.search(r"H<sub>V</sub>\s*=\s*([-\d.]+)", page_html)
-    dm = re.search(r"&Delta;<sub>mag</sub>\s*=\s*([-\d.]+)", page_html)
     table = re.search(r"Astrometric observations</H2>(.*?)</TABLE>",
                       page_html, re.S)
     rows = []
@@ -109,6 +107,18 @@ def parse_page(page_html, hst_only=True):
             if len(c) >= 9 and re.match(r"\d{4}/\d\d/\d\d", c[0]):
                 if not hst_only or c[1].startswith("HST/"):
                     rows.append(c)
+    return rows
+
+
+def parse_page(page_html, hst_only=True):
+    """
+    Combined H_V, delta-mag and the earliest astrometry row of one system
+    page -- the earliest HST row if `hst_only` -- or None for the
+    astrometry if the page has no (HST) rows.
+    """
+    hv = re.search(r"H<sub>V</sub>\s*=\s*([-\d.]+)", page_html)
+    dm = re.search(r"&Delta;<sub>mag</sub>\s*=\s*([-\d.]+)", page_html)
+    rows = parse_astrometry(page_html, hst_only)
     first = min(rows, key=lambda c: parse_time(c[0]).jd) if rows else None
     return (float(hv.group(1)) if hv else np.nan,
             float(dm.group(1)) if dm else np.nan, first)
