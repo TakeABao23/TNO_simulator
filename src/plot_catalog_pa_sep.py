@@ -90,7 +90,8 @@ def main():
     path = resolve_catalog(args.catalog)
     observed = pd.read_csv(path)
     n = observed.dropna(subset=["pa", "sep", "dm"]).shape[0]
-    title = f"{path.stem}  (N = {n})"
+    name = path.stem.replace("_", " ")
+    title = f"{name}  (N = {n})"
     fig, _ = plot_catalog_pa_vs_sep(observed, title=title, log_r=args.log)
 
     suffix = "_pa_sep_log.png" if args.log else "_pa_sep.png"
